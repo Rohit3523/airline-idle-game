@@ -1,6 +1,9 @@
 extends RefCounted
 ## Deterministic airport simulation. Display and input live in terminal.gd.
 
+signal passenger_moved(id: int, source: String, destination: String, gate: int)
+signal vehicle_arriving(passengers: Array[int], travel: float)
+
 const Campaign = preload("res://src/airports.gd")
 const IDS := ["21", "38", "52", "67"]
 
@@ -12,6 +15,7 @@ class Flight:
 	var boarded := 0
 	var released := 0
 	var next_passenger := 0.0
+	var arrived_off := 0
 
 	func _init(key: int, capacity: int) -> void:
 		id = key
@@ -39,6 +43,10 @@ var ended := false
 var _bag_clock := 0.0
 var _security_clock := 0.0
 var _board_clock := 0.0
+var _entry: Array[Vector2i] = []
+var _curb: Array[Vector2i] = []
+var _curb_eta := 0.0
+var _next_vehicle := 0.25
 
 func start(level := 1, upgraded_bags := false, upgraded_security := false, gate_count := 2) -> void:
 	shift = clampi(level, 1, Campaign.STAGES.size())
@@ -64,6 +72,10 @@ func start(level := 1, upgraded_bags := false, upgraded_security := false, gate_
 	_bag_clock = 0.0
 	_security_clock = 0.0
 	_board_clock = 0.0
+	_entry.clear()
+	_curb.clear()
+	_next_vehicle = 0.25
+	_curb_eta = 0.0
 	var initial := int(profile["start_gates"])
 	for i in range(int(profile["flights"])):
 		var f := Flight.new(i, int(profile["load"]) + i % 2)
@@ -124,14 +136,13 @@ func step(dt: float) -> void:
 			continue
 		if elapsed < f.id * 2.5 or elapsed < f.next_passenger:
 			continue
-		if bags.size() + security.size() >= 8 + shift:
+		if bags.size() + security.size() + _entry.size() + _curb.size() >= 11 + shift:
 			continue
 		f.next_passenger = elapsed + float(profile["wave"])
 		f.released += 1
-		if (f.released + f.id + shift) % 4 < int(profile["bag_mix"]):
-			bags.push_back(f.id)
-		else:
-			security.push_back(f.id)
+		var has_bag := (f.released + f.id + shift) % 4 < int(profile["bag_mix"])
+		_entry.push_back(Vector2i(f.id, int(has_bag)))
+	_update_curb()
 
 	_bag_clock += dt
 	_security_clock += dt
@@ -143,11 +154,13 @@ func step(dt: float) -> void:
 		if not bags.is_empty():
 			var passenger: int = bags.pop_front()
 			security.push_back(passenger)
+			passenger_moved.emit(passenger, "bags", "security", -1)
 	if _security_clock >= security_time:
 		_security_clock = 0.0
 		if not security.is_empty():
 			var passenger: int = security.pop_front()
 			ready.push_back(passenger)
+			passenger_moved.emit(passenger, "security", "lounge", -1)
 	var board_now := _board_clock >= 0.55
 	if board_now:
 		_board_clock = 0.0
@@ -163,6 +176,11 @@ func step(dt: float) -> void:
 					f.phase = "unloading"
 					f.remaining = unl_seconds(slot)
 			"unloading":
+				var off_count := mini(f.seats, 5)
+				var unload_fraction := 1.0 - clampf(f.remaining / unl_seconds(slot), 0.0, 1.0)
+				while f.arrived_off < floori(unload_fraction * off_count):
+					f.arrived_off += 1
+					passenger_moved.emit(f.id, "arrival", "exit", slot)
 				if f.remaining <= 0.0:
 					f.phase = "boarding"
 			"boarding":
@@ -170,6 +188,7 @@ func step(dt: float) -> void:
 					for _seat in range(1 if slot % 2 == 0 else 2):
 						if f.boarded < f.seats and ready.has(f.id):
 							ready.erase(f.id)
+							passenger_moved.emit(f.id, "lounge", "boarding", slot)
 							f.boarded += 1
 				if f.boarded >= f.seats:
 					f.phase = "departing"
@@ -181,3 +200,26 @@ func step(dt: float) -> void:
 					flights_departed += 1
 					gates[slot] = null
 	ended = flights_departed == manifest.size() or elapsed >= time_limit
+
+func _update_curb() -> void:
+	if not _curb.is_empty() and elapsed >= _curb_eta:
+		for p in _curb:
+			if p.y == 1:
+				bags.append(p.x)
+				passenger_moved.emit(p.x, "entry", "bags", -1)
+			else:
+				security.append(p.x)
+				passenger_moved.emit(p.x, "entry", "security", -1)
+		_curb.clear()
+	if elapsed < _next_vehicle or not _curb.is_empty() or _entry.is_empty():
+		return
+	var batch_size := mini(_entry.size(), 4)
+	var passengers: Array[int] = []
+	for _i in range(batch_size):
+		var p: Vector2i = _entry.pop_front()
+		_curb.append(p)
+		passengers.append(p.x)
+	const TRAVEL := 1.35
+	_curb_eta = elapsed + TRAVEL
+	_next_vehicle = elapsed + 2.9
+	vehicle_arriving.emit(passengers, TRAVEL)

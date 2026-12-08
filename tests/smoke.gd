@@ -2,6 +2,8 @@ extends SceneTree
 
 const Model = preload("res://src/shift.gd")
 var failures := 0
+var motion: Dictionary = {}
+var road_sizes: Array[int] = []
 
 func check(ok: bool, message: String) -> void:
 	if not ok:
@@ -60,6 +62,20 @@ func _exercise() -> void:
 	check(not sim.dock(0), "An ended shift rejects a new inbound flight.")
 	advance(sim, 10)
 	check(sim.cash == 142, "An ended shift must not pay extra rewards.")
+
+	var animated := Model.new()
+	animated.passenger_moved.connect(func(_id: int, from: String, to: String, _gate: int) -> void:
+		var leg := from + ":" + to
+		motion[leg] = int(motion.get(leg, 0)) + 1)
+	animated.vehicle_arriving.connect(func(group: Array[int], _travel: float) -> void:
+		road_sizes.append(group.size()))
+	animated.start()
+	advance(animated, 1.0)
+	check(not road_sizes.is_empty() and motion.get("entry:bags", 0) + motion.get("entry:security", 0) == 0, "A car must travel before its passengers enter the terminal.")
+	advance(animated, 30.0)
+	check(road_sizes.has(1) and road_sizes.any(func(n: int) -> bool: return n >= 3), "Both cars and bus-sized groups bring actual passengers.")
+	for leg in ["entry:bags", "bags:security", "security:lounge", "lounge:boarding", "arrival:exit"]:
+		check(int(motion.get(leg, 0)) > 0, "Expected a real animation event for " + leg)
 
 	for stage in range(1, 11):
 		sim.start(stage, false, false)
