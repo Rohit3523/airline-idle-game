@@ -1,7 +1,6 @@
 extends Control
 
 const Model = preload("res://src/shift.gd")
-const SAVE_PATH := "user://meadowport.cfg"
 const INK := Color("#eff5f1")
 const MUTED := Color("#9cb3bb")
 const PANEL := Color("#132e3c")
@@ -12,11 +11,15 @@ const MINT := Color("#92e2be")
 const FLIGHT_COLORS := [Color("#68b7ff"), Color("#ff998a"), Color("#b1a4f7"), Color("#e2ca78")]
 
 var game := Model.new()
+var save_path := "user://meadowport.cfg"
 var bank := 0
 var best := 0
 var level := 1
 var bag_upgrade := false
 var security_upgrade := false
+var gate_count := 2
+var gate_page := 0
+var payout := 0
 var paused := true
 var settled := false
 var show_help := true
@@ -25,13 +28,14 @@ var font: Font = ThemeDB.fallback_font
 
 func _ready() -> void:
 	_load_progress()
-	game.start(level, bag_upgrade, security_upgrade)
+	game.start(level, bag_upgrade, security_upgrade, gate_count)
 	add_button("pause", Rect2(383, 35, 75, 43), "Pause", _pause_toggle)
-	add_button("gate0", Rect2(31, 358, 193, 46), "Assign gate A", func() -> void: game.dock(0))
-	add_button("gate1", Rect2(255, 358, 194, 46), "Assign gate B", func() -> void: game.dock(1))
+	add_button("page", Rect2(333, 141, 124, 35), "Gates 1–2", _next_gate_page)
+	add_button("gate0", Rect2(31, 358, 193, 46), "Assign gate A", func() -> void: game.dock(gate_page * 2))
+	add_button("gate1", Rect2(255, 358, 194, 46), "Assign gate B", func() -> void: game.dock(gate_page * 2 + 1))
 	add_button("bags", Rect2(31, 587, 193, 48), "Staff: Bag drop", func() -> void: game.set_worker("bags"))
 	add_button("security", Rect2(255, 587, 194, 48), "Staff: Security", func() -> void: game.set_worker("security"))
-	add_button("shop", Rect2(31, 682, 193, 47), "Upgrade bags", func() -> void: _buy("bags"))
+	add_button("shop", Rect2(31, 682, 193, 47), "Expand gates", _buy_from_shop)
 	add_button("next", Rect2(255, 682, 194, 47), "Start shift", _advance)
 	_refresh_ui()
 
@@ -51,7 +55,9 @@ func _process(delta: float) -> void:
 		game.step(delta)
 	if game.ended and not settled:
 		settled = true
-		bank += game.cash
+		payout = game.cash
+		bank += payout
+		game.cash = 0
 		best = maxi(best, game.flights_departed)
 		_save_progress()
 	_refresh_ui()
@@ -71,11 +77,36 @@ func _advance() -> void:
 	if game.ended:
 		if game.flights_departed >= 3:
 			level = mini(level + 1, 9999)
-		game.start(level, bag_upgrade, security_upgrade)
+		game.start(level, bag_upgrade, security_upgrade, gate_count)
 		settled = false
+		payout = 0
+		gate_page = 0
 		_save_progress()
 	paused = false
 	show_help = false
+
+func _next_gate_page() -> void:
+	var total_pages := ceili(gate_count / 2.0)
+	gate_page = (gate_page + 1) % total_pages
+
+func _buy_from_shop() -> void:
+	if game.ended:
+		_buy("security" if bag_upgrade else "bags")
+		return
+	var cost := _gate_cost()
+	if paused or gate_count >= game.max_gates or bank + game.cash < cost:
+		return
+	if not game.open_gate():
+		return
+	var from_bank := mini(bank, cost)
+	bank -= from_bank
+	game.cash -= cost - from_bank
+	gate_count = game.count_open_gates()
+	gate_page = (gate_count - 1) >> 1
+	_save_progress()
+
+func _gate_cost() -> int:
+	return 24 + (gate_count - 2) * 22
 
 func _buy(item: String) -> void:
 	if not game.ended:
@@ -95,13 +126,14 @@ func _buy(item: String) -> void:
 
 func _load_progress() -> void:
 	var file := ConfigFile.new()
-	if file.load(SAVE_PATH) != OK:
+	if file.load(save_path) != OK:
 		return
 	bank = clampi(int(file.get_value("ops", "bank", 0)), 0, 999999)
 	level = clampi(int(file.get_value("ops", "level", 1)), 1, 9999)
 	best = clampi(int(file.get_value("ops", "best", 0)), 0, 4)
 	bag_upgrade = file.get_value("ops", "bags", false) == true
 	security_upgrade = file.get_value("ops", "security", false) == true
+	gate_count = clampi(int(file.get_value("ops", "gates", 2)), 2, game.max_gates)
 
 func _save_progress() -> void:
 	var file := ConfigFile.new()
@@ -110,16 +142,24 @@ func _save_progress() -> void:
 	file.set_value("ops", "best", best)
 	file.set_value("ops", "bags", bag_upgrade)
 	file.set_value("ops", "security", security_upgrade)
-	if file.save(SAVE_PATH) != OK:
+	file.set_value("ops", "gates", gate_count)
+	if file.save(save_path) != OK:
 		push_warning("Could not save Meadowport progress.")
 
 func _refresh_ui() -> void:
 	var pause_b: Button = buttons["pause"]
 	pause_b.disabled = game.ended
 	pause_b.text = "Resume" if paused else "Pause"
+	var page: Button = buttons["page"]
+	page.visible = gate_count > 2
+	page.text = "Gates %d / %d" % [gate_page + 1, ceili(gate_count / 2.0)]
 	for i in range(2):
 		var b: Button = buttons["gate%d" % i]
-		var f := game.gates[i]
+		var slot := gate_page * 2 + i
+		b.visible = slot < gate_count
+		if not b.visible:
+			continue
+		var f := game.gates[slot]
 		b.disabled = paused or game.ended or f != null or game.inbound.is_empty()
 		if f != null:
 			b.text = "Stand occupied"
@@ -133,19 +173,15 @@ func _refresh_ui() -> void:
 		b.text = name_text + ("  •  staffed" if game.worker == station else "  +  Staff")
 		b.disabled = paused or game.ended or game.worker == station
 	var shop: Button = buttons["shop"]
-	shop.disabled = not game.ended or security_upgrade or (not bag_upgrade and bank < 70) or (bag_upgrade and bank < 90)
-	shop.text = "Upgrades installed" if security_upgrade else ("Scanner  ·  90" if bag_upgrade else "Bag scale  ·  70")
-	if bag_upgrade:
-		if not shop.pressed.is_connected(_buy_scanner):
-			for signal_info: Dictionary in shop.pressed.get_connections():
-				shop.pressed.disconnect(signal_info["callable"])
-			shop.pressed.connect(_buy_scanner)
+	if game.ended:
+		shop.disabled = security_upgrade or (not bag_upgrade and bank < 70) or (bag_upgrade and bank < 90)
+		shop.text = "Upgrades installed" if security_upgrade else ("Scanner  ·  90" if bag_upgrade else "Bag scale  ·  70")
+	else:
+		shop.disabled = paused or gate_count >= game.max_gates or bank + game.cash < _gate_cost()
+		shop.text = "All gates open" if gate_count >= game.max_gates else ("Open Gate %s  ·  %d" % ["ABCD".substr(gate_count, 1), _gate_cost()])
 	var next_b: Button = buttons["next"]
 	next_b.disabled = not paused and not game.ended
 	next_b.text = "Next shift" if game.ended else ("Start shift" if show_help else ("Resume shift" if paused else "Shift running"))
-
-func _buy_scanner() -> void:
-	_buy("security")
 
 func tile(box: Rect2, fill: Color, corner := 14) -> void:
 	var style := StyleBoxFlat.new()
@@ -185,9 +221,9 @@ func _draw() -> void:
 	if game.elapsed > 0.0:
 		tile(Rect2(23, 124, 434 * clampf(1.0 - game.elapsed / Model.LIMIT, 0, 1), 8), GOLD, 4)
 	label_at(23, 163, "01   APRON", 17, MINT)
-	label_at(251, 163, "ARRIVAL LANE →", 16, MUTED)
-	_draw_gate(0, 21.0)
-	_draw_gate(1, 245.0)
+	label_at(154, 163, "%d gates open" % gate_count, 15, MUTED)
+	_draw_gate(gate_page * 2, 21.0)
+	_draw_gate(gate_page * 2 + 1, 245.0)
 	var inbound_line: String = "Next inbound: FL " + Model.IDS[game.inbound[0].id] if not game.inbound.is_empty() else "No aircraft waiting for a gate"
 	label_at(25, 430, inbound_line, 17, GOLD)
 	label_at(23, 468, "02   PASSENGER FLOW", 17, MINT)
@@ -204,22 +240,26 @@ func _draw() -> void:
 	if show_help:
 		message = "Tap Start. Staff the line that fills up."
 	elif game.ended:
-		message = "Shift complete. +%d credits" % game.cash
+		message = "Shift complete. +%d credits" % payout
 	elif paused:
 		message = "Shift paused. Tap Resume when ready."
 	label_at(24, 662, message, 17, GOLD)
-	label_at(24, 758, "BANK %03d   •   BEST %d / 4 FLIGHTS" % [bank, best], 15, MUTED)
+	label_at(24, 758, "BANK %03d   •   BEST %d / 4 FLIGHTS" % [bank + game.cash, best], 15, MUTED)
 
 func _draw_gate(slot: int, x: float) -> void:
 	tile(Rect2(x, 178, 214, 238), PANEL)
 	tile(Rect2(x + 10, 218, 194, 68), DEEP, 10)
 	for side in range(6):
 		draw_line(Vector2(x + 16 + side * 31, 251), Vector2(x + 29 + side * 31, 251), LINE, 2, true)
-	label_at(x + 12, 207, "GATE " + ("A" if slot == 0 else "B"), 19)
+	label_at(x + 12, 207, "GATE " + "ABCD".substr(slot, 1), 19)
+	if slot >= gate_count:
+		label_at(x + 12, 207, "FUTURE GATE", 17, MUTED)
+		label_at(x + 12, 314, "Expansion available", 16, MINT)
+		return
 	var f := game.gates[slot]
 	if f == null:
 		label_at(x + 12, 314, "Open stand", 21, MINT)
-		label_at(x + 12, 340, "Quick unload" if slot == 0 else "Faster boarding", 14, MUTED)
+		label_at(x + 12, 340, "Quick unload" if slot % 2 == 0 else "Faster boarding", 14, MUTED)
 		return
 	var color: Color = FLIGHT_COLORS[f.id]
 	mark(Vector2(x + 135, 200), f.id, 6)
@@ -237,5 +277,5 @@ func _draw_gate(slot: int, x: float) -> void:
 	label_at(x + 12, 339, "%d / %d boarded • %d ready" % [f.boarded, f.seats, game.ready.count(f.id)], 14, MUTED)
 	if f.phase == "unloading":
 		for i in range(3):
-			var t := fmod(((3.0 if slot == 0 else 5.0) - f.remaining) * 19.0 + i * 17.0, 48.0)
+			var t := fmod(((3.0 if slot % 2 == 0 else 5.0) - f.remaining) * 19.0 + i * 17.0, 48.0)
 			draw_circle(Vector2(x + 188, 224 + t), 3, MINT)
