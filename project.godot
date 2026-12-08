@@ -3,10 +3,12 @@ config_version=5
 config/name="Meadowport"
 run/main_scene="res://src/terminal.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
+config/icon="res://art/meadowport-icon.svg"
 [display]
 window/size/viewport_width=480
 window/size/viewport_height=800
 window/stretch/mode="canvas_items"
+window/stretch/aspect="keep"
 window/handheld/orientation=1
 [input_devices]
 pointing/emulate_mouse_from_touch=true
@@ -14,3 +16,5 @@ pointing/emulate_mouse_from_touch=true
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 environment/defaults/default_clear_color=Color(0.031, 0.071, 0.094, 1)
+
+textures/vram_compression/import_etc2_astc=true
