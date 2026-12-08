@@ -62,15 +62,24 @@ func _exercise() -> void:
 	check(sim.cash == 154, "An ended shift must not pay extra rewards.")
 
 	var terminal: Control = preload("res://src/terminal.tscn").instantiate()
+	terminal.save_path = "user://smoke-%d.cfg" % Time.get_ticks_usec()
 	root.add_child(terminal)
 	await process_frame
-	check(terminal.buttons.size() == 7 and terminal.paused, "Mobile controls mount and wait for the player.")
+	check(terminal.buttons.size() == 8 and terminal.paused, "Mobile controls mount and wait for the player.")
 	var start_button: Button = terminal.buttons["next"]
 	start_button.pressed.emit()
 	check(not terminal.paused, "Start responds to the player button.")
 	var staff_button: Button = terminal.buttons["bags"]
 	staff_button.pressed.emit()
 	check(terminal.game.worker == "bags", "Staff control moves the floater.")
+	terminal.game.cash = 24
+	var shop_button: Button = terminal.buttons["shop"]
+	shop_button.pressed.emit()
+	check(terminal.gate_count == 3 and terminal.game.gates.size() == 3, "The first airport can unlock a third gate before shift end.")
+	check(terminal.game.cash == 0 and terminal.gate_page == 1, "Gate purchase costs credits and reveals the new gate.")
+	shop_button.pressed.emit()
+	check(terminal.gate_count == 3, "Insufficient credits must not unlock a fourth gate.")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(terminal.save_path))
 	terminal.queue_free()
 	await process_frame
 

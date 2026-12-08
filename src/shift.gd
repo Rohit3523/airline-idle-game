@@ -19,6 +19,7 @@ class Flight:
 		seats = capacity
 
 var gates: Array[Flight] = [null, null]
+var max_gates := 4
 var inbound: Array[Flight] = []
 var bags: Array[int] = []
 var security: Array[int] = []
@@ -36,11 +37,12 @@ var _bag_clock := 0.0
 var _security_clock := 0.0
 var _board_clock := 0.0
 
-func start(level := 1, upgraded_bags := false, upgraded_security := false) -> void:
+func start(level := 1, upgraded_bags := false, upgraded_security := false, gate_count := 2) -> void:
 	shift = clampi(level, 1, 9999)
 	bag_upgrade = upgraded_bags
 	security_upgrade = upgraded_security
-	gates.assign([null, null])
+	gates.clear()
+	gates.resize(clampi(gate_count, 2, max_gates))
 	inbound.clear()
 	bags.clear()
 	security.clear()
@@ -65,6 +67,15 @@ func start(level := 1, upgraded_bags := false, upgraded_security := false) -> vo
 func set_worker(station: String) -> void:
 	if not ended and station in ["bags", "security"]:
 		worker = station
+
+func count_open_gates() -> int:
+	return gates.size()
+
+func open_gate() -> bool:
+	if gates.size() >= max_gates:
+		return false
+	gates.push_back(null)
+	return true
 
 func dock(slot: int) -> bool:
 	if ended or slot < 0 or slot >= gates.size() or gates[slot] != null or inbound.is_empty():
@@ -127,13 +138,13 @@ func step(dt: float) -> void:
 			"landing":
 				if f.remaining <= 0.0:
 					f.phase = "unloading"
-					f.remaining = 3.0 if slot == 0 else 5.0
+					f.remaining = 3.0 if slot % 2 == 0 else 5.0
 			"unloading":
 				if f.remaining <= 0.0:
 					f.phase = "boarding"
 			"boarding":
 				if board_now:
-					for _seat in range(1 if slot == 0 else 2):
+					for _seat in range(1 if slot % 2 == 0 else 2):
 						if f.boarded < f.seats and ready.has(f.id):
 							ready.erase(f.id)
 							f.boarded += 1
