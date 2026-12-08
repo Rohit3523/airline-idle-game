@@ -22,6 +22,8 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          # Test the PR head explicitly instead of the ephemeral merge commit.
+          ref: refs/pull/${{ github.event.pull_request.number }}/head
           fetch-depth: 1
           persist-credentials: false
       - name: Install pinned Godot
