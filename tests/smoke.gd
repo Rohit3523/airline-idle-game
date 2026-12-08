@@ -1,0 +1,79 @@
+extends SceneTree
+
+const Model = preload("res://src/shift.gd")
+var failures := 0
+
+func check(ok: bool, message: String) -> void:
+	if not ok:
+		failures += 1
+		push_error(message)
+
+func advance(sim: Model, seconds: float) -> void:
+	for _tick in range(roundi(seconds * 20.0)):
+		sim.step(0.05)
+
+func _initialize() -> void:
+	call_deferred("_exercise")
+
+func _exercise() -> void:
+	var sim := Model.new()
+	sim.start()
+	check(sim.gates[0] != null and sim.gates[1] != null, "Two gates must start occupied.")
+	check(not sim.dock(-1) and not sim.dock(0), "Invalid and occupied gates reject inbound flights.")
+	check(sim.gates[0].phase == "landing", "Docking starts at landing.")
+	advance(sim, 3.1)
+	check(sim.gates[0].phase == "unloading", "Landing must be followed by unloading.")
+	var seated := sim.gates[0].boarded
+	advance(sim, 0.5)
+	check(sim.gates[0].boarded == seated, "Departures cannot board before unloading ends.")
+	sim.set_worker("bags")
+	check(sim.worker == "bags", "A floater can be assigned to bags.")
+	sim.set_worker("unknown")
+	check(sim.worker == "bags", "An unknown worker station is ignored.")
+
+	var f := sim.gates[0]
+	f.phase = "boarding"
+	var wrong_flight := sim.gates[1].id
+	sim.ready.clear()
+	sim.ready.append(wrong_flight)
+	sim.bags.clear()
+	sim.security.clear()
+	for airplane in sim.manifest:
+		airplane.released = airplane.seats
+	advance(sim, 0.6)
+	check(f.boarded == seated, "A passenger must not board a different flight.")
+	sim.ready.append(f.id)
+	advance(sim, 0.6)
+	check(f.boarded == seated + 1, "A passenger boards the correct flight.")
+
+	sim.start()
+	for _i in range(ceili(Model.LIMIT) * 20):
+		for g in range(2):
+			if sim.gates[g] == null:
+				sim.dock(g)
+		sim.set_worker("bags" if sim.bags.size() > sim.security.size() else "security")
+		sim.step(0.05)
+		if sim.ended:
+			break
+	check(sim.flights_departed == 4, "A balanced first shift must be winnable.")
+	check(sim.cash == 154, "A departure must settle each flight reward once.")
+	check(not sim.dock(0), "An ended shift rejects a new inbound flight.")
+	advance(sim, 10)
+	check(sim.cash == 154, "An ended shift must not pay extra rewards.")
+
+	var terminal: Control = preload("res://src/terminal.tscn").instantiate()
+	root.add_child(terminal)
+	await process_frame
+	check(terminal.buttons.size() == 7 and terminal.paused, "Mobile controls mount and wait for the player.")
+	var start_button: Button = terminal.buttons["next"]
+	start_button.pressed.emit()
+	check(not terminal.paused, "Start responds to the player button.")
+	var staff_button: Button = terminal.buttons["bags"]
+	staff_button.pressed.emit()
+	check(terminal.game.worker == "bags", "Staff control moves the floater.")
+	terminal.queue_free()
+	await process_frame
+
+	if failures == 0:
+		print("Airport smoke checks passed.")
+	quit(0 if failures == 0 else 1)
