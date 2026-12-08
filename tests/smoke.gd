@@ -47,7 +47,7 @@ func _exercise() -> void:
 	check(f.boarded == seated + 1, "A passenger boards the correct flight.")
 
 	sim.start()
-	for _i in range(ceili(Model.LIMIT) * 20):
+	for _i in range(ceili(sim.time_limit) * 20):
 		for g in range(2):
 			if sim.gates[g] == null:
 				sim.dock(g)
@@ -56,16 +56,30 @@ func _exercise() -> void:
 		if sim.ended:
 			break
 	check(sim.flights_departed == 4, "A balanced first shift must be winnable.")
-	check(sim.cash == 154, "A departure must settle each flight reward once.")
+	check(sim.cash == 142, "A departure must settle each flight reward once.")
 	check(not sim.dock(0), "An ended shift rejects a new inbound flight.")
 	advance(sim, 10)
-	check(sim.cash == 154, "An ended shift must not pay extra rewards.")
+	check(sim.cash == 142, "An ended shift must not pay extra rewards.")
+
+	for stage in range(1, 11):
+		sim.start(stage, false, false)
+		for _i in range(ceili(sim.time_limit) * 20):
+			for g in range(sim.gates.size()):
+				if sim.gates[g] == null:
+					sim.dock(g)
+			sim.set_worker("bags" if sim.bags.size() > sim.security.size() else "security")
+			sim.step(0.05)
+			if sim.ended:
+				break
+		print("%02d: %s - %d/%d departed, target %d" % [stage, sim.profile["name"], sim.flights_departed, sim.manifest.size(), sim.goal])
+		check(sim.flights_departed >= sim.goal, "Airport %d must be clearable with its starting gates and no upgrades." % stage)
+	check(sim.manifest.size() == 12 and sim.gates.size() == 4 and sim.max_gates == 6, "The finale is the busiest, with six possible gates.")
 
 	var terminal: Control = preload("res://src/terminal.tscn").instantiate()
 	terminal.save_path = "user://smoke-%d.cfg" % Time.get_ticks_usec()
 	root.add_child(terminal)
 	await process_frame
-	check(terminal.buttons.size() == 8 and terminal.paused, "Mobile controls mount and wait for the player.")
+	check(terminal.buttons.size() == 9 and terminal.paused, "Mobile controls mount and wait for the player.")
 	var start_button: Button = terminal.buttons["next"]
 	start_button.pressed.emit()
 	check(not terminal.paused, "Start responds to the player button.")
@@ -78,7 +92,21 @@ func _exercise() -> void:
 	check(terminal.gate_count == 3 and terminal.game.gates.size() == 3, "The first airport can unlock a third gate before shift end.")
 	check(terminal.game.cash == 0 and terminal.gate_page == 1, "Gate purchase costs credits and reveals the new gate.")
 	shop_button.pressed.emit()
-	check(terminal.gate_count == 3, "Insufficient credits must not unlock a fourth gate.")
+	check(terminal.gate_count == 3, "The first airport caps the gate count at three.")
+	terminal.game.ended = true
+	terminal.game.flights_departed = terminal.game.goal
+	await process_frame
+	check(terminal.unlocked == 2 and terminal.record["1"] == terminal.game.goal, "Clearing an airport persists the score and unlocks the next route.")
+	start_button.pressed.emit()
+	check(terminal.level == 2 and terminal.gate_count == 2, "A new airport has independent gate capacity.")
+	terminal.paused = true
+	var routes_button: Button = terminal.buttons["routes"]
+	routes_button.pressed.emit()
+	check(terminal.routes_list != null and terminal.routes_list.item_count == 10, "Routes screen exposes all ten airports.")
+	terminal.routes_list.select(0)
+	terminal.routes_dialog.confirmed.emit()
+	check(terminal.level == 1 and terminal.gate_count == 3, "Replaying the first airport restores its gate expansion.")
+	terminal.routes_dialog.hide()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(terminal.save_path))
 	terminal.queue_free()
 	await process_frame
