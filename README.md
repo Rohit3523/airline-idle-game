@@ -1,13 +1,13 @@
 # Meadowport
 
-A portrait airport turnaround game for Android and iOS. This first playable build is an offline prototype, not a store release.
+A portrait airport turnaround game for Android and iOS. The offline campaign visits ten airports, from Meadowport to Atlas Exchange.
 
 ## Play a shift
 
 - Tap **Start shift**. Two gates are already receiving flights. Arriving passengers unload before the next group can board. Each flight has a number and a shape as well as a colour.
 - Move your floating employee to **Bag drop** or **Security** when a line fills up. Travellers with no bags skip the bag counter.
-- When a gate opens, tap it to dock the next inbound flight. Gate A unloads faster; Gate B boards faster. Clear at least three flights to progress.
-- Collect credits at shift end, and spend them on permanent in-game equipment between shifts. Progress, upgrades and best score save locally. An unfinished shift is not resumed after closing the app.
+- When a gate opens, tap it to dock the next inbound flight. Gate A unloads faster; Gate B boards faster. Meet each airport’s departure target to unlock the next route. Open more gates with credits, starting at Meadowport.
+- Collect credits on departure and spend them on extra gates or permanent equipment between shifts. The Routes board lets you replay unlocked airports. Progress, upgrades and best score save locally. An unfinished shift is not resumed after closing the app.
 
 ## Development
 
