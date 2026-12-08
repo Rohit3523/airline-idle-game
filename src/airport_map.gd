@@ -12,7 +12,7 @@ const ENTRY := Vector2(124, 335)
 const EXIT := Vector2(391, 334)
 const BAG := Vector2(93, 248)
 const SCAN := Vector2(294, 221)
-const LOUNGE := Vector2(219, 152)
+const LOUNGE := Vector2(219, 156)
 
 var sim
 var page := 0
@@ -82,7 +82,7 @@ func passenger_moved(id: int, source: String, destination: String, gate: int) ->
 		length += path[i].distance_to(path[i + 1])
 	if _walkers.size() >= 160:
 		_walkers.pop_front()
-	_walkers.append({"id":id,"points":path,"length":length,"age":0.0,"duration":clampf(length / 175.0, 0.35, 2.0),"gate":gate,"arriving":source == "arrival"})
+	_walkers.append({"id":id,"points":path,"length":length,"age":0.0,"duration":clampf(length / 175.0, 0.35, 2.0),"gate":gate,"arriving":source == "arrival","destination":destination})
 
 func gate_x(gate: int) -> float:
 	return 102.0 if posmod(gate, 2) == 0 else 327.0
@@ -138,6 +138,8 @@ func _gate(world_slot: int) -> void:
 	draw_line(Vector2(x, 73), Vector2(x, 100), ROUTE, 8, true)
 	tile(Rect2(x - 26, 77, 52, 20), Color("#d0e8da") if active else Color("#d9d4c7"), 5)
 	caption(Vector2(x - 19, 91), "GATE " + String.chr(65 + world_slot), 11)
+	if active:
+		_podium(Vector2(x + 29, 113))
 	if flight == null:
 		if not active:
 			caption(Vector2(x - 20, 47), "locked", 11)
@@ -160,18 +162,19 @@ func _draw() -> void:
 	tile(Rect2(14, 94, 408, 19), Color("#d6e6df"), 6)
 	route([Vector2(22,103), Vector2(391,103), Vector2(391,289), EXIT], Color("#80b3bc"), 3)
 	caption(Vector2(20, 108), "ARRIVALS →", 10)
-	tile(Rect2(122, 126, 192, 62), WALL)
-	caption(Vector2(135, 145), "GATE LOUNGE", 12)
-	tile(Rect2(27, 223, 132, 68), WALL)
-	caption(Vector2(38, 241), "BAG DROP", 12)
-	tile(Rect2(241, 199, 122, 75), Color("#eadeb4"))
-	caption(Vector2(250, 215), "SECURITY", 12)
+	tile(Rect2(119, 124, 197, 67), WALL)
+	caption(Vector2(132, 142), "GATE LOUNGE", 12)
+	tile(Rect2(27, 222, 132, 72), WALL)
+	caption(Vector2(38, 239), "BAG DROP", 12)
+	tile(Rect2(241, 196, 122, 78), Color("#eadeb4"))
+	caption(Vector2(250, 213), "SECURITY", 12)
 	route([ENTRY,Vector2(124,302),Vector2(93,302),BAG,Vector2(93,196),Vector2(294,196),SCAN], ROUTE, 3)
 	route([Vector2(124,302),Vector2(294,302),SCAN,Vector2(294,184),Vector2(219,184),LOUNGE], ROUTE, 3)
 	route([Vector2(gate_x(0), 109),Vector2(gate_x(0),127),Vector2(gate_x(1),127),Vector2(gate_x(1),109)], ROUTE, 3)
-	_queue(sim.bags, Vector2(42, 264), 6)
-	_queue(sim.security, Vector2(253, 236), 6)
-	_queue(sim.ready, Vector2(141, 158), 10)
+	_draw_facilities()
+	_queue(_queued(sim.bags, "bags"), Vector2(43, 272), 6)
+	_queue(_queued(sim.security, "security"), Vector2(251, 249), 6)
+	_draw_seats(_queued(sim.ready, "lounge"))
 	var staff := Vector2(139,241) if str(sim.worker) == "bags" else Vector2(345,216)
 	draw_circle(staff, 5, Color("#07816f"), true, -1, true)
 	for i in range(2):
@@ -249,3 +252,51 @@ func _draw_rail() -> void:
 			var pane := y - length / 2 + 4.0 + i * 12.0
 			if pane + 7 <= y + length / 2:
 				tile(Rect2(410,pane,12,7), Color("#f7e8bd"), 2)
+
+
+func _queued(ids: Array, destination: String) -> Array:
+	var visible := ids.duplicate()
+	for walker in _walkers:
+		if str(walker["destination"]) == destination:
+			visible.erase(int(walker["id"]))
+	return visible
+
+func _draw_facilities() -> void:
+	# Two check-in desks and a recessed baggage scale.
+	for i in range(2):
+		var x := 43 + i * 47
+		tile(Rect2(x, 244, 41, 17), Color("#478d83"), 4)
+		tile(Rect2(x, 244, 41, 5), Color("#9ad5c0"), 3)
+		tile(Rect2(x + 7, 248, 11, 8), Color("#284c57"), 2)
+		draw_line(Vector2(x + 9, 251), Vector2(x + 16, 251), STONE, 1)
+	tile(Rect2(136, 245, 16, 15), Color("#65787a"), 3)
+	draw_rect(Rect2(140, 248, 7, 4), Color("#b4d6ba"))
+	# Conveyor slats, body scanner, and two sorting trays.
+	tile(Rect2(262, 220, 51, 19), Color("#82969a"), 4)
+	for i in range(7):
+		var x := 265 + i * 6
+		draw_line(Vector2(x, 222), Vector2(x, 237), Color("#a8b8ab"), 1)
+	tile(Rect2(286, 218, 18, 23), Color("#526f81"), 4)
+	tile(Rect2(290, 222, 10, 15), Color("#ccdfd6"), 2)
+	for i in range(2):
+		tile(Rect2(320 + i * 13, 224, 11, 9), Color("#af9171"), 2)
+		draw_rect(Rect2(322 + i * 13, 226, 7, 5), STONE)
+
+func _podium(pos: Vector2) -> void:
+	tile(Rect2(pos - Vector2(6, 4), Vector2(15, 11)), Color("#4d8e88"), 3)
+	tile(Rect2(pos - Vector2(3, 3), Vector2(8, 6)), Color("#2d4c57"), 2)
+	draw_line(pos + Vector2(-1, 1), pos + Vector2(4, 1), Color("#9edcbf"), 1)
+
+func _draw_seats(waiting: Array) -> void:
+	# Two four-chair banks face an aisle; each visible seat is backed by the real queue.
+	for i in range(16):
+		var row_index := i >> 3
+		var column := i % 8
+		var x := 136 + column * 18 + (18 if column >= 4 else 0)
+		var y := 149 + row_index * 20
+		tile(Rect2(x, y, 14, 14), Color("#8eb6a7"), 3)
+		tile(Rect2(x, y, 14, 4), Color("#507d76"), 2)
+		if i < waiting.size():
+			mark(Vector2(x + 7, y + 9), int(waiting[i]), 4.1)
+	if waiting.size() > 16:
+		caption(Vector2(263, 185), "+%d standing" % (waiting.size() - 16), 10)
