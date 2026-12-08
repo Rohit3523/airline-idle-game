@@ -20,12 +20,26 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          # Test the PR head explicitly instead of the ephemeral merge commit.
-          ref: refs/pull/${{ github.event.pull_request.number }}/head
-          fetch-depth: 1
-          persist-credentials: false
+      - name: Fetch the exact pull request head
+        shell: bash
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]
+          if [[ "$PR_HEAD_SHA" =~ ^[0-9a-f]{64}$ ]]; then
+            format=sha256
+          elif [[ "$PR_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            format=sha1
+          else
+            echo 'Unexpected PR commit format' >&2
+            exit 1
+          fi
+          git init --object-format="$format" .
+          git fetch --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "refs/pull/$PR_NUMBER/head"
+          [[ "$(git rev-parse FETCH_HEAD)" == "$PR_HEAD_SHA" ]]
+          git checkout --detach FETCH_HEAD
       - name: Install pinned Godot
         shell: bash
         run: |
