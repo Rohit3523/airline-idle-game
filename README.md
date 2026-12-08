@@ -1,6 +1,6 @@
 # Meadowport
 
-A portrait airport turnaround game for Android and iOS. The offline campaign visits ten airports, from Meadowport to Atlas Exchange.
+A portrait airport turnaround game for Android and iOS. The offline campaign visits ten airports, from Meadowport to Atlas Exchange, with regional scenery and different traffic demands.
 
 ## Play a shift
 

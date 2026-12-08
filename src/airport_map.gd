@@ -7,6 +7,19 @@ const WALL := Color("#f7e4bc")
 const APRON := Color("#bed3cc")
 const ROUTE := Color("#a9b4a1")
 const ROAD := Color("#425260")
+# Ramp, wall finish, room lining. Flight marks never change with the theme.
+const PALETTES := [
+	["#bed3cc", "#fff3d8", "#f7e4bc"],
+	["#afcbd4", "#fcf1da", "#eadaba"],
+	["#e0b9a4", "#fff1db", "#f5d1aa"],
+	["#adc5ae", "#f2f3cd", "#dbe4b8"],
+	["#c4d3dc", "#eaf3f4", "#d5e1ea"],
+	["#afd9d1", "#fff3d7", "#e3e5bc"],
+	["#c5b5ad", "#f8e6d3", "#edcdb3"],
+	["#cbdce7", "#f8f8ee", "#dcebf2"],
+	["#c3b8d1", "#f5ebed", "#e4d5ed"],
+	["#d3c2a1", "#fff1d8", "#ecdbb0"],
+]
 const COLORS := [Color("#08699a"), Color("#be4938"), Color("#6c40a9"), Color("#805713"), Color("#006c4c"), Color("#a03479")]
 const ENTRY := Vector2(124, 335)
 const EXIT := Vector2(391, 334)
@@ -164,14 +177,16 @@ func _gate(world_slot: int) -> void:
 func _draw() -> void:
 	if sim == null:
 		return
-	tile(Rect2(0, 0, 436, 380), APRON, 15)
-	tile(Rect2(9, 84, 418, 249), STONE, 13)
+	var palette: Array = PALETTES[clampi(int(sim.shift) - 1, 0, PALETTES.size() - 1)]
+	tile(Rect2(0, 0, 436, 380), Color(palette[0]), 15)
+	_draw_region(int(sim.shift))
+	tile(Rect2(9, 84, 418, 249), Color(palette[1]), 13)
 	tile(Rect2(14, 94, 408, 19), Color("#d6e6df"), 6)
 	route([Vector2(22,103), Vector2(391,103), Vector2(391,289), EXIT], Color("#80b3bc"), 3)
 	caption(Vector2(20, 108), "ARRIVALS →", 10)
-	tile(Rect2(119, 124, 197, 67), WALL)
+	tile(Rect2(119, 124, 197, 67), Color(palette[2]))
 	caption(Vector2(132, 142), "GATE LOUNGE", 12)
-	tile(Rect2(27, 222, 132, 72), WALL)
+	tile(Rect2(27, 222, 132, 72), Color(palette[2]))
 	caption(Vector2(38, 239), "BAG DROP", 12)
 	tile(Rect2(241, 196, 122, 78), Color("#eadeb4"))
 	caption(Vector2(250, 213), "SECURITY", 12)
@@ -189,7 +204,7 @@ func _draw() -> void:
 	for i in range(sim.gates.size()):
 		var f = sim.gates[i]
 		draw_circle(Vector2(191 + i * 12, 12), 4, Color("#f6f4df") if f == null else colour(f.id))
-	caption(Vector2(15, 19), "RAMP  /  TERMINAL", 11)
+	caption(Vector2(15, 19), str(sim.profile["weather"]).to_upper(), 11)
 	for pos in [Vector2(22, 191),Vector2(360, 292),Vector2(171, 309)]:
 		draw_circle(pos, 7, Color("#779f73"), true, -1, true)
 		draw_circle(pos - Vector2(3, 4), 5, Color("#91b484"), true, -1, true)
@@ -307,3 +322,42 @@ func _draw_seats(waiting: Array) -> void:
 			mark(Vector2(x + 7, y + 9), int(waiting[i]), 4.1)
 	if waiting.size() > 16:
 		caption(Vector2(263, 185), "+%d standing" % (waiting.size() - 16), 10)
+
+
+func _draw_region(region: int) -> void:
+	# Silhouettes stay outside the terminal walkways and the approach stands.
+	match region:
+		1:
+			draw_circle(Vector2(390, 39), 14, Color("#90b68f"))
+			draw_circle(Vector2(410, 57), 12, Color("#80a984"))
+		2:
+			for i in range(3):
+				draw_arc(Vector2(410, 34 + i * 12), 23, 1.55, 3.05, 18, Color("#eef6f3"), 2, true)
+		3:
+			for i in range(3):
+				draw_line(Vector2(371 + i * 12, 23), Vector2(398 + i * 12, 64), Color("#c18464"), 3, true)
+		4:
+			for i in range(3):
+				var x := 375.0 + i * 17.0
+				draw_colored_polygon(PackedVector2Array([Vector2(x,36),Vector2(x+10,12),Vector2(x+20,36)]), Color("#608c72"))
+		5:
+			draw_colored_polygon(PackedVector2Array([Vector2(373,65),Vector2(398,18),Vector2(427,65)]), Color("#859fad"))
+			draw_colored_polygon(PackedVector2Array([Vector2(389,36),Vector2(398,18),Vector2(408,36)]), Color("#f4f6ed"))
+		6:
+			for i in range(3):
+				tile(Rect2(373 + i * 15, 42 - i * 6, 13, 22), Color("#6daa9e"), 2)
+		7:
+			for i in range(2):
+				tile(Rect2(373 + i * 26, 29, 22, 38), Color("#977b69"), 3)
+				draw_rect(Rect2(378 + i * 26, 36, 12, 10), Color("#dbc5a5"))
+		8:
+			for i in range(8):
+				draw_circle(Vector2(370 + i * 8, 25 + (i % 3) * 15), 3.4, Color("#f9ffff"), true, -1, true)
+		9:
+			for i in range(3):
+				tile(Rect2(370 + i * 17, 32 - i * 6, 14, 31 + i * 6), Color("#857897"), 2)
+				draw_rect(Rect2(374 + i * 17, 44, 6, 8), Color("#ffd881"))
+		10:
+			tile(Rect2(384, 33, 18, 35), Color("#7e877e"), 3)
+			tile(Rect2(373, 24, 40, 18), Color("#658b8d"), 6)
+			draw_line(Vector2(393, 12), Vector2(393, 24), INK, 2, true)
