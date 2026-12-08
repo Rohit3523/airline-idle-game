@@ -1,0 +1,48 @@
+name: Validate Godot prototype
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'project.godot'
+      - 'export_presets.cfg'
+      - '**/*.gd'
+      - '**/*.tscn'
+      - '**/*.uid'
+      - '.github/workflows/validate.yml'
+permissions:
+  contents: read
+concurrency:
+  group: godot-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Install pinned Godot
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="Godot_v4.7.2-stable_linux.x86_64.zip"
+          dir="$(mktemp -d)"
+          cd "$dir"
+          curl --fail --silent --show-error --location --retry 2 --connect-timeout 15 --max-time 120 \
+            -o "$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          printf '%s  %s\n' 'cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4' "$archive" | sha256sum --check --strict
+          unzip -q "$archive"
+          install -D -m 0755 "${archive%.zip}" "$RUNNER_TEMP/godot-bin/godot"
+          echo "$RUNNER_TEMP/godot-bin" >> "$GITHUB_PATH"
+      - name: Import and test the game
+        shell: bash
+        run: |
+          set -euo pipefail
+          godot --headless --editor --path . --import 2>&1 | tee "$RUNNER_TEMP/godot-import.log"
+          godot --headless --path . --script res://tests/smoke.gd 2>&1 | tee "$RUNNER_TEMP/godot-smoke.log"
+          if grep -E '^(SCRIPT ERROR|ERROR):' "$RUNNER_TEMP"/godot-{import,smoke}.log; then
+            exit 1
+          fi
