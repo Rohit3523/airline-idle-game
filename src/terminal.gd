@@ -1,5 +1,6 @@
 extends Control
 
+const FloorMap = preload("res://src/airport_map.gd")
 const Campaign = preload("res://src/airports.gd")
 const Model = preload("res://src/shift.gd")
 const INK := Color("#eff5f1")
@@ -12,6 +13,7 @@ const MINT := Color("#92e2be")
 const FLIGHT_COLORS := [Color("#68b7ff"), Color("#ff998a"), Color("#b1a4f7"), Color("#e2ca78")]
 
 var game := Model.new()
+var floor_map := FloorMap.new()
 var save_path := "user://meadowport.cfg"
 var bank := 0
 var best := 0
@@ -35,16 +37,22 @@ var font: Font = ThemeDB.fallback_font
 
 func _ready() -> void:
 	_load_progress()
+	floor_map.position = Vector2(22, 143)
+	floor_map.size = Vector2(436, 380)
+	floor_map.sim = game
+	add_child(floor_map)
+	game.passenger_moved.connect(floor_map.passenger_moved)
+	game.vehicle_arriving.connect(floor_map.vehicle_arriving)
 	_start_airport()
 	add_button("routes", Rect2(295, 35, 78, 43), "Routes", _choose_route)
 	add_button("pause", Rect2(383, 35, 75, 43), "Pause", _pause_toggle)
-	add_button("page", Rect2(333, 141, 124, 35), "Gates 1–2", _next_gate_page)
-	add_button("gate0", Rect2(31, 358, 193, 46), "Assign gate A", func() -> void: game.dock(gate_page * 2))
-	add_button("gate1", Rect2(255, 358, 194, 46), "Assign gate B", func() -> void: game.dock(gate_page * 2 + 1))
-	add_button("bags", Rect2(31, 587, 193, 48), "Staff: Bag drop", func() -> void: game.set_worker("bags"))
-	add_button("security", Rect2(255, 587, 194, 48), "Staff: Security", func() -> void: game.set_worker("security"))
-	add_button("shop", Rect2(31, 682, 193, 47), "Expand gates", _buy_from_shop)
-	add_button("next", Rect2(255, 682, 194, 47), "Start shift", _advance)
+	add_button("page", Rect2(331, 147, 120, 31), "Gates 1–2", _next_gate_page)
+	add_button("gate0", Rect2(26, 558, 207, 46), "Assign gate A", func() -> void: game.dock(gate_page * 2))
+	add_button("gate1", Rect2(247, 558, 207, 46), "Assign gate B", func() -> void: game.dock(gate_page * 2 + 1))
+	add_button("bags", Rect2(26, 621, 207, 48), "Staff: Bag drop", func() -> void: game.set_worker("bags"))
+	add_button("security", Rect2(247, 621, 207, 48), "Staff: Security", func() -> void: game.set_worker("security"))
+	add_button("shop", Rect2(26, 708, 207, 46), "Expand gates", _buy_from_shop)
+	add_button("next", Rect2(247, 708, 207, 46), "Start shift", _advance)
 	_refresh_ui()
 
 func add_button(key: String, area: Rect2, caption: String, callback: Callable) -> void:
@@ -90,6 +98,7 @@ func _start_airport() -> void:
 	var profile := Campaign.stage(level - 1)
 	gate_count = clampi(int(gate_upgrades.get(str(level), profile["start_gates"])), int(profile["start_gates"]), int(profile["max_gates"]))
 	game.start(level, bag_upgrade, security_upgrade, gate_count)
+	floor_map.clear_motion()
 	gate_page = 0
 	settled = false
 	payout = 0
@@ -210,6 +219,8 @@ func _save_progress() -> void:
 		push_warning("Could not save Meadowport progress.")
 
 func _refresh_ui() -> void:
+	floor_map.page = gate_page
+	floor_map.frozen = paused or game.ended
 	var pause_b: Button = buttons["pause"]
 	buttons["routes"].disabled = not paused and not game.ended
 	pause_b.disabled = game.ended
@@ -226,7 +237,7 @@ func _refresh_ui() -> void:
 		var f := game.gates[slot]
 		b.disabled = paused or game.ended or f != null or game.inbound.is_empty()
 		if f != null:
-			b.text = "Stand occupied"
+			b.text = "%s: %s" % [String.chr(65 + slot), f.phase.capitalize()]
 		elif not game.inbound.is_empty():
 			b.text = "Dock FL " + Model.flight_label(game.inbound[0].id)
 		else:
@@ -259,27 +270,6 @@ func tile(box: Rect2, fill: Color, corner := 14) -> void:
 func label_at(x: float, y: float, value: String, px: int, ink: Color = INK) -> void:
 	draw_string(font, Vector2(x, y), value, HORIZONTAL_ALIGNMENT_LEFT, -1, px, ink)
 
-func mark(at: Vector2, id: int, radius: float) -> void:
-	var group := id % FLIGHT_COLORS.size()
-	var color: Color = FLIGHT_COLORS[group]
-	match group:
-		0:
-			draw_colored_polygon(PackedVector2Array([at + Vector2(0, -radius), at + Vector2(radius, radius), at + Vector2(-radius, radius)]), color)
-		1:
-			draw_circle(at, radius, color, true, -1, true)
-		2:
-			draw_rect(Rect2(at - Vector2(radius, radius), Vector2(radius * 2, radius * 2)), color)
-		3:
-			draw_colored_polygon(PackedVector2Array([at + Vector2(0, -radius), at + Vector2(radius, 0), at + Vector2(0, radius), at + Vector2(-radius, 0)]), color)
-
-func plane(at: Vector2, color: Color) -> void:
-	var body := PackedVector2Array([Vector2(-59, 0), Vector2(-46, -8), Vector2(-14, -8), Vector2(13, -30), Vector2(24, -30), Vector2(14, -8), Vector2(43, -8), Vector2(56, -16), Vector2(64, -16), Vector2(60, 0), Vector2(64, 16), Vector2(56, 16), Vector2(43, 8), Vector2(14, 8), Vector2(24, 30), Vector2(13, 30), Vector2(-14, 8), Vector2(-46, 8)])
-	for i in range(body.size()):
-		body[i] += at
-	draw_colored_polygon(body, color)
-	draw_line(at + Vector2(-41, 0), at + Vector2(49, 0), DEEP, 2, true)
-	draw_line(at + Vector2(-46, -4), at + Vector2(-46, 4), DEEP, 2, true)
-
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color("#0d202b"))
 	var accent := Color.from_string(str(game.profile["accent"]), MINT)
@@ -289,22 +279,9 @@ func _draw() -> void:
 	tile(Rect2(23, 124, 434, 8), LINE, 4)
 	if game.elapsed > 0.0:
 		tile(Rect2(23, 124, 434 * clampf(1.0 - game.elapsed / game.time_limit, 0, 1), 8), GOLD, 4)
-	label_at(23, 163, "01   APRON", 17, MINT)
-	label_at(154, 163, "%d gates open" % gate_count, 15, MUTED)
-	_draw_gate(gate_page * 2, 21.0)
-	_draw_gate(gate_page * 2 + 1, 245.0)
-	var inbound_line: String = "Next inbound: FL " + Model.flight_label(game.inbound[0].id) if not game.inbound.is_empty() else "No aircraft waiting for a gate"
-	label_at(25, 430, inbound_line, 17, GOLD)
-	label_at(23, 468, "02   PASSENGER FLOW", 17, MINT)
-	var offset := 23.0
-	for row: Array in [["Bag drop", game.bags], ["Security", game.security], ["Gate lounge", game.ready]]:
-		tile(Rect2(offset, 481, 136, 93), PANEL)
-		label_at(offset + 11, 507, row[0], 16)
-		var queue: Array = row[1]
-		for i in range(mini(queue.size(), 8)):
-			mark(Vector2(offset + 16 + (i % 4) * 23, 524 + (i / 4) * 15), queue[i], 5)
-		label_at(offset + 11, 564, "%d waiting" % queue.size(), 14, MUTED)
-		offset += 148.0
+	var inbound_line: String = "Inbound FL " + Model.flight_label(game.inbound[0].id) + " • Tap a free gate" if not game.inbound.is_empty() else "No flight waiting to dock"
+	label_at(26, 547, inbound_line, 16, GOLD)
+	label_at(26, 617, "Move the crew member to the growing line.", 13, MUTED)
 	var message := "Move your floater to the growing line."
 	if show_help:
 		message = str(game.profile["tip"])
@@ -315,39 +292,6 @@ func _draw() -> void:
 			message = ("Airport cleared" if game.flights_departed >= game.goal else "Target missed") + ("  •  +%d credits" % payout)
 	elif paused:
 		message = "Shift paused. Tap Resume when ready."
-	label_at(24, 662, message, 17, GOLD)
-	label_at(24, 758, "BANK %03d   •   BEST HERE %d / %d" % [bank + game.cash, int(record.get(str(level), 0)), game.manifest.size()], 15, MUTED)
+	label_at(26, 694, message, 16, GOLD)
+	label_at(26, 777, "BANK %03d   •   BEST HERE %d / %d" % [bank + game.cash, int(record.get(str(level), 0)), game.manifest.size()], 15, MUTED)
 
-func _draw_gate(slot: int, x: float) -> void:
-	tile(Rect2(x, 178, 214, 238), PANEL)
-	tile(Rect2(x + 10, 218, 194, 68), DEEP, 10)
-	for side in range(6):
-		draw_line(Vector2(x + 16 + side * 31, 251), Vector2(x + 29 + side * 31, 251), LINE, 2, true)
-	label_at(x + 12, 207, "GATE " + "ABCDEF".substr(slot, 1), 19)
-	if slot >= gate_count:
-		label_at(x + 12, 207, "FUTURE GATE", 17, MUTED)
-		label_at(x + 12, 314, "Expansion available", 16, MINT)
-		return
-	var f := game.gates[slot]
-	if f == null:
-		label_at(x + 12, 314, "Open stand", 21, MINT)
-		label_at(x + 12, 340, "Quick unload" if slot % 2 == 0 else "Faster boarding", 14, MUTED)
-		return
-	var color: Color = FLIGHT_COLORS[f.id % FLIGHT_COLORS.size()]
-	mark(Vector2(x + 135, 200), f.id, 6)
-	label_at(x + 148, 205, "FL " + Model.flight_label(f.id), 15, color)
-	var slide := 0.0
-	if f.phase == "landing":
-		slide = f.remaining * 9.0
-	elif f.phase == "departing":
-		slide = -(2.0 - f.remaining) * 14.0
-	plane(Vector2(x + 107 + slide, 252), color)
-	var state: String = f.phase.capitalize()
-	if f.phase in ["landing", "unloading", "departing"]:
-		state += "  %ds" % ceili(maxf(f.remaining, 0.0))
-	label_at(x + 12, 312, state, 20, color)
-	label_at(x + 12, 339, "%d / %d boarded • %d ready" % [f.boarded, f.seats, game.ready.count(f.id)], 14, MUTED)
-	if f.phase == "unloading":
-		for i in range(3):
-			var t := fmod((game.unl_seconds(slot) - f.remaining) * 19.0 + i * 17.0, 48.0)
-			draw_circle(Vector2(x + 188, 224 + t), 3, MINT)
