@@ -1,5 +1,6 @@
 extends Control
 
+const AudioFeedback = preload("res://src/audio_feedback.gd")
 const FloorMap = preload("res://src/airport_map.gd")
 const Campaign = preload("res://src/airports.gd")
 const Model = preload("res://src/shift.gd")
@@ -14,6 +15,11 @@ const FLIGHT_COLORS := [Color("#68b7ff"), Color("#ff998a"), Color("#b1a4f7"), Co
 
 var game := Model.new()
 var floor_map := FloorMap.new()
+var audio_feedback := AudioFeedback.new()
+var sound_enabled := true
+var reduced_motion := false
+var options_dialog: AcceptDialog
+var _last_departures := 0
 var save_path := "user://meadowport.cfg"
 var bank := 0
 var best := 0
@@ -37,6 +43,8 @@ var font: Font = ThemeDB.fallback_font
 
 func _ready() -> void:
 	_load_progress()
+	add_child(audio_feedback)
+	audio_feedback.muted = not sound_enabled
 	floor_map.position = Vector2(22, 143)
 	floor_map.size = Vector2(436, 380)
 	floor_map.sim = game
@@ -44,8 +52,11 @@ func _ready() -> void:
 	game.passenger_moved.connect(floor_map.passenger_moved)
 	game.vehicle_arriving.connect(floor_map.vehicle_arriving)
 	game.train_arriving.connect(floor_map.train_arriving)
+	game.train_arriving.connect(func(_group: Array[int], _time: float) -> void: audio_feedback.cue("train"))
 	_start_airport()
-	add_button("routes", Rect2(295, 35, 78, 43), "Routes", _choose_route)
+	add_button("settings", Rect2(257, 35, 43, 43), "⚙", _show_settings)
+	buttons["settings"].tooltip_text = "Settings"
+	add_button("routes", Rect2(307, 35, 68, 43), "Routes", _choose_route)
 	add_button("pause", Rect2(383, 35, 75, 43), "Pause", _pause_toggle)
 	add_button("page", Rect2(331, 147, 120, 31), "Gates 1–2", _next_gate_page)
 	add_button("gate0", Rect2(26, 558, 207, 46), "Assign gate A", func() -> void: game.dock(gate_page * 2))
@@ -63,6 +74,7 @@ func add_button(key: String, area: Rect2, caption: String, callback: Callable) -
 	b.text = caption
 	b.focus_mode = Control.FOCUS_ALL
 	b.add_theme_font_size_override("font_size", 16)
+	b.pressed.connect(func() -> void: audio_feedback.cue("click"))
 	b.pressed.connect(callback)
 	add_child(b)
 	buttons[key] = b
@@ -70,6 +82,9 @@ func add_button(key: String, area: Rect2, caption: String, callback: Callable) -
 func _process(delta: float) -> void:
 	if not paused and not game.ended:
 		game.step(delta)
+	if game.flights_departed > _last_departures:
+		_last_departures = game.flights_departed
+		audio_feedback.cue("depart")
 	if game.ended and not settled:
 		settled = true
 		payout = game.cash
@@ -81,6 +96,7 @@ func _process(delta: float) -> void:
 		if game.flights_departed >= game.goal:
 			unlocked = maxi(unlocked, mini(level + 1, Campaign.STAGES.size()))
 			campaign_complete = campaign_complete or level == Campaign.STAGES.size()
+			audio_feedback.cue("clear")
 		_save_progress()
 	_refresh_ui()
 	queue_redraw()
@@ -103,6 +119,7 @@ func _start_airport() -> void:
 	gate_page = 0
 	settled = false
 	payout = 0
+	_last_departures = 0
 
 func _advance() -> void:
 	if game.ended:
@@ -201,6 +218,8 @@ func _load_progress() -> void:
 	if saved_scores is Dictionary:
 		record = saved_scores
 	campaign_complete = file.get_value("campaign", "complete", false) == true
+	sound_enabled = file.get_value("settings", "sound", true) == true
+	reduced_motion = file.get_value("settings", "reduced_motion", false) == true
 	best = clampi(int(file.get_value("ops", "best", 0)), 0, 12)
 	bag_upgrade = file.get_value("ops", "bags", false) == true
 	security_upgrade = file.get_value("ops", "security", false) == true
@@ -213,6 +232,8 @@ func _save_progress() -> void:
 	file.set_value("campaign", "gates", gate_upgrades)
 	file.set_value("campaign", "scores", record)
 	file.set_value("campaign", "complete", campaign_complete)
+	file.set_value("settings", "sound", sound_enabled)
+	file.set_value("settings", "reduced_motion", reduced_motion)
 	file.set_value("ops", "best", best)
 	file.set_value("ops", "bags", bag_upgrade)
 	file.set_value("ops", "security", security_upgrade)
@@ -222,6 +243,7 @@ func _save_progress() -> void:
 func _refresh_ui() -> void:
 	floor_map.page = gate_page
 	floor_map.frozen = paused or game.ended
+	floor_map.reduced_motion = reduced_motion
 	var pause_b: Button = buttons["pause"]
 	buttons["routes"].disabled = not paused and not game.ended
 	pause_b.disabled = game.ended
@@ -282,8 +304,12 @@ func _draw() -> void:
 		tile(Rect2(23, 124, 434 * clampf(1.0 - game.elapsed / game.time_limit, 0, 1), 8), GOLD, 4)
 	var inbound_line: String = "Inbound FL " + Model.flight_label(game.inbound[0].id) + " • Tap a free gate" if not game.inbound.is_empty() else "No flight waiting to dock"
 	label_at(26, 547, inbound_line, 16, GOLD)
-	label_at(26, 617, "Move the crew member to the growing line.", 13, MUTED)
-	var message := "Move your floater to the growing line."
+	label_at(26, 618, "CREW  /  Tap a station to assign your floater", 13, MUTED)
+	var message := "Watch the queues and keep the gates moving."
+	if game.bags.size() > game.security.size() + 2:
+		message = "Bag drop is backing up."
+	elif game.security.size() > game.bags.size() + 2:
+		message = "Security is backing up."
 	if show_help:
 		message = str(game.profile["tip"])
 	elif game.ended:
@@ -296,3 +322,48 @@ func _draw() -> void:
 	label_at(26, 694, message, 16, GOLD)
 	label_at(26, 777, "BANK %03d   •   BEST HERE %d / %d" % [bank + game.cash, int(record.get(str(level), 0)), game.manifest.size()], 15, MUTED)
 
+
+func _show_settings() -> void:
+	if not game.ended:
+		paused = true
+		show_help = false
+	if options_dialog == null:
+		options_dialog = AcceptDialog.new()
+		options_dialog.title = "Meadowport settings"
+		options_dialog.ok_button_text = "Done"
+		options_dialog.min_size = Vector2i(325, 205)
+		var panel := VBoxContainer.new()
+		panel.custom_minimum_size = Vector2(290, 145)
+		panel.add_theme_constant_override("separation", 10)
+		var mute_button := CheckButton.new()
+		mute_button.custom_minimum_size.y = 44
+		mute_button.text = "Sound effects"
+		mute_button.button_pressed = sound_enabled
+		mute_button.toggled.connect(_set_sound)
+		panel.add_child(mute_button)
+		var motion_button := CheckButton.new()
+		motion_button.custom_minimum_size.y = 44
+		motion_button.text = "Reduce motion"
+		motion_button.button_pressed = reduced_motion
+		motion_button.toggled.connect(_set_motion)
+		panel.add_child(motion_button)
+		var hint := Label.new()
+		hint.text = "Flight symbols stay visible without motion."
+		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		panel.add_child(hint)
+		options_dialog.add_child(panel)
+		add_child(options_dialog)
+	options_dialog.popup_centered()
+
+func _set_sound(value: bool) -> void:
+	sound_enabled = value
+	audio_feedback.muted = not value
+	if not value:
+		audio_feedback.stop()
+	_save_progress()
+
+func _set_motion(value: bool) -> void:
+	reduced_motion = value
+	if value:
+		floor_map.clear_motion()
+	_save_progress()

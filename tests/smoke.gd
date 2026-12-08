@@ -109,7 +109,7 @@ func _exercise() -> void:
 	terminal.save_path = "user://smoke-%d.cfg" % Time.get_ticks_usec()
 	root.add_child(terminal)
 	await process_frame
-	check(terminal.buttons.size() == 9 and terminal.paused, "Mobile controls mount and wait for the player.")
+	check(terminal.buttons.size() == 10 and terminal.paused, "Mobile controls mount and wait for the player.")
 	var start_button: Button = terminal.buttons["next"]
 	start_button.pressed.emit()
 	check(not terminal.paused, "Start responds to the player button.")
@@ -137,6 +137,15 @@ func _exercise() -> void:
 	terminal.routes_dialog.confirmed.emit()
 	check(terminal.level == 1 and terminal.gate_count == 3, "Replaying the first airport restores its gate expansion.")
 	terminal.routes_dialog.hide()
+	terminal.buttons["settings"].pressed.emit()
+	check(terminal.paused and terminal.options_dialog.visible, "Settings must pause the shift and open.")
+	terminal._set_sound(false)
+	terminal._set_motion(true)
+	await process_frame
+	check(terminal.audio_feedback.muted and terminal.floor_map.reduced_motion, "Accessibility switches apply immediately.")
+	var prefs := ConfigFile.new()
+	check(prefs.load(terminal.save_path) == OK and not prefs.get_value("settings", "sound", true) and prefs.get_value("settings", "reduced_motion", false), "Audio and motion choices persist.")
+	terminal.options_dialog.hide()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(terminal.save_path))
 	terminal.queue_free()
 	await process_frame

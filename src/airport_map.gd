@@ -17,6 +17,7 @@ const LOUNGE := Vector2(219, 156)
 var sim
 var page := 0
 var frozen := true
+var reduced_motion := false
 var _walkers: Array[Dictionary] = []
 var _vehicles: Array[Dictionary] = []
 var _trains: Array[Dictionary] = []
@@ -50,12 +51,18 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 func train_arriving(passengers: Array[int], travel: float) -> void:
+	if reduced_motion:
+		return
 	_trains.append({"age": 0.0, "travel": travel, "size": passengers.size()})
 
 func vehicle_arriving(passengers: Array[int], travel: float) -> void:
+	if reduced_motion:
+		return
 	_vehicles.append({"age": 0.0, "travel": travel, "size": passengers.size()})
 
 func passenger_moved(id: int, source: String, destination: String, gate: int) -> void:
+	if reduced_motion:
+		return
 	var x := gate_x(gate)
 	var path: Array[Vector2] = []
 	match [source, destination]:
@@ -149,7 +156,7 @@ func _gate(world_slot: int) -> void:
 		slide = clampf(float(flight.remaining) * -8.0, -24.0, 0.0)
 	elif flight.phase == "departing":
 		slide = (2.0 - float(flight.remaining)) * -22.0
-	_plane(Vector2(x, 48 + slide), colour(flight.id))
+	_plane(Vector2(x, 48 if reduced_motion else 48 + slide), colour(flight.id))
 	mark(Vector2(x + 29, 39), flight.id)
 	caption(Vector2(x + 39, 43), sim.flight_label(flight.id), 14)
 	caption(Vector2(x + 33, 59), "%d/%d" % [flight.boarded, flight.seats], 11)
