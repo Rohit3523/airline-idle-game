@@ -4,6 +4,8 @@ const Model = preload("res://src/shift.gd")
 var failures := 0
 var motion: Dictionary = {}
 var road_sizes: Array[int] = []
+var train_sizes: Array[int] = []
+var rail_walkers := 0
 
 func check(ok: bool, message: String) -> void:
 	if not ok:
@@ -76,6 +78,18 @@ func _exercise() -> void:
 	check(road_sizes.has(1) and road_sizes.any(func(n: int) -> bool: return n >= 3), "Both cars and bus-sized groups bring actual passengers.")
 	for leg in ["entry:bags", "bags:security", "security:lounge", "lounge:boarding", "arrival:exit"]:
 		check(int(motion.get(leg, 0)) > 0, "Expected a real animation event for " + leg)
+
+	check(animated.rail_interval == 0.0, "Early airports remain road-only.")
+	var rail := Model.new()
+	rail.train_arriving.connect(func(group: Array[int], _travel: float) -> void: train_sizes.append(group.size()))
+	rail.passenger_moved.connect(func(_id: int, from: String, _to: String, _gate: int) -> void:
+		if from == "rail":
+			rail_walkers += 1)
+	rail.start(6)
+	advance(rail, 13.5)
+	check(not train_sizes.is_empty() and train_sizes.max() >= 4 and rail_walkers == 0, "The express takes a larger batch and has a travel time.")
+	advance(rail, 2.0)
+	check(rail_walkers == train_sizes[0], "Only arrived trains release their actual passengers into the terminal.")
 
 	for stage in range(1, 11):
 		sim.start(stage, false, false)

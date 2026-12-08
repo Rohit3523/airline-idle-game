@@ -19,6 +19,7 @@ var page := 0
 var frozen := true
 var _walkers: Array[Dictionary] = []
 var _vehicles: Array[Dictionary] = []
+var _trains: Array[Dictionary] = []
 var _styles: Dictionary = {}
 var _font: Font = ThemeDB.fallback_font
 
@@ -27,6 +28,7 @@ func _ready() -> void:
 	clip_contents = true
 
 func clear_motion() -> void:
+	_trains.clear()
 	_walkers.clear()
 	_vehicles.clear()
 	queue_redraw()
@@ -41,7 +43,14 @@ func _process(delta: float) -> void:
 			_vehicles[i]["age"] += delta
 			if _vehicles[i]["age"] > float(_vehicles[i]["travel"]) + 1.8:
 				_vehicles.remove_at(i)
+		for i in range(_trains.size() - 1, -1, -1):
+			_trains[i]["age"] += delta
+			if _trains[i]["age"] >= float(_trains[i]["travel"]) + 2.0:
+				_trains.remove_at(i)
 	queue_redraw()
+
+func train_arriving(passengers: Array[int], travel: float) -> void:
+	_trains.append({"age": 0.0, "travel": travel, "size": passengers.size()})
 
 func vehicle_arriving(passengers: Array[int], travel: float) -> void:
 	_vehicles.append({"age": 0.0, "travel": travel, "size": passengers.size()})
@@ -50,6 +59,10 @@ func passenger_moved(id: int, source: String, destination: String, gate: int) ->
 	var x := gate_x(gate)
 	var path: Array[Vector2] = []
 	match [source, destination]:
+		["rail", "bags"]:
+			path = [Vector2(414, 281), Vector2(368, 281), Vector2(340, 302), Vector2(93, 302), BAG]
+		["rail", "security"]:
+			path = [Vector2(414, 281), Vector2(368, 281), Vector2(340, 302), Vector2(294, 302), SCAN]
 		["entry", "bags"]:
 			path = [Vector2(124, 360), ENTRY, Vector2(124, 302), Vector2(93, 302), BAG]
 		["entry", "security"]:
@@ -178,6 +191,8 @@ func _draw() -> void:
 	for i in range(13):
 		draw_line(Vector2(10 + i * 34, 359), Vector2(25 + i * 34, 359), Color("#a9b5bc"), 1)
 	caption(Vector2(161, 352), "CURBSIDE", 10, Color("#f2eccc"))
+	if sim.rail_interval > 0:
+		_draw_rail()
 	for trip in _vehicles:
 		_draw_vehicle(trip)
 	for walker in _walkers:
@@ -210,3 +225,27 @@ func _draw_walker(w: Dictionary) -> void:
 				mark(at, w["id"])
 			return
 		left -= len
+
+func _draw_rail() -> void:
+	tile(Rect2(402,168,29,162), Color("#7f8790"), 5)
+	for y in range(175, 328, 9):
+		draw_line(Vector2(406,y), Vector2(426,y), Color("#aab5b4"), 1)
+	draw_line(Vector2(409,173),Vector2(409,324),STONE,2)
+	draw_line(Vector2(423,173),Vector2(423,324),STONE,2)
+	tile(Rect2(354,266,51,23), Color("#c9b9e3"), 4)
+	caption(Vector2(359, 281), "RAIL", 11)
+	caption(Vector2(333, 254), "Train %ds" % ceili(sim.train_countdown()), 11)
+	for train in _trains:
+		var t := float(train["age"])
+		var travel := float(train["travel"])
+		var y := lerpf(170.0, 279.0, clampf(t / travel, 0.0, 1.0))
+		if t > travel + 0.55:
+			y = lerpf(279.0, 334.0, clampf((t - travel - 0.55) / 1.45, 0.0, 1.0))
+		var length := minf(48.0, 2.0 * (330.0 - y))
+		if length < 6.0:
+			continue
+		tile(Rect2(406,y-length/2,20,length), Color("#7470c6"), 5)
+		for i in range(3):
+			var pane := y - length / 2 + 4.0 + i * 12.0
+			if pane + 7 <= y + length / 2:
+				tile(Rect2(410,pane,12,7), Color("#f7e8bd"), 2)

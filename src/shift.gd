@@ -3,6 +3,7 @@ extends RefCounted
 
 signal passenger_moved(id: int, source: String, destination: String, gate: int)
 signal vehicle_arriving(passengers: Array[int], travel: float)
+signal train_arriving(passengers: Array[int], travel: float)
 
 const Campaign = preload("res://src/airports.gd")
 const IDS := ["21", "38", "52", "67"]
@@ -47,12 +48,20 @@ var _entry: Array[Vector2i] = []
 var _curb: Array[Vector2i] = []
 var _curb_eta := 0.0
 var _next_vehicle := 0.25
+var _rail: Array[Vector2i] = []
+var _rail_eta := 0.0
+var _next_train := 0.0
+var rail_interval := 0.0
 
 func start(level := 1, upgraded_bags := false, upgraded_security := false, gate_count := 2) -> void:
 	shift = clampi(level, 1, Campaign.STAGES.size())
 	profile = Campaign.stage(shift - 1)
 	goal = int(profile["goal"])
 	time_limit = float(profile["duration"])
+	rail_interval = float(profile.get("rail_interval", 0.0))
+	_next_train = minf(13.0, rail_interval)
+	_rail_eta = 0.0
+	_rail.clear()
 	max_gates = int(profile["max_gates"])
 	operations_scale = 1.0 + (shift - 1) * 0.085
 	bag_upgrade = upgraded_bags
@@ -136,12 +145,13 @@ func step(dt: float) -> void:
 			continue
 		if elapsed < f.id * 2.5 or elapsed < f.next_passenger:
 			continue
-		if bags.size() + security.size() + _entry.size() + _curb.size() >= 11 + shift:
+		if bags.size() + security.size() + _entry.size() + _curb.size() + _rail.size() >= 11 + shift:
 			continue
 		f.next_passenger = elapsed + float(profile["wave"])
 		f.released += 1
 		var has_bag := (f.released + f.id + shift) % 4 < int(profile["bag_mix"])
 		_entry.push_back(Vector2i(f.id, int(has_bag)))
+	_update_rail()
 	_update_curb()
 
 	_bag_clock += dt
@@ -211,7 +221,7 @@ func _update_curb() -> void:
 				security.append(p.x)
 				passenger_moved.emit(p.x, "entry", "security", -1)
 		_curb.clear()
-	if elapsed < _next_vehicle or not _curb.is_empty() or _entry.is_empty():
+	if elapsed < _next_vehicle or not _curb.is_empty() or _entry.is_empty() or _reserving_for_train():
 		return
 	var batch_size := mini(_entry.size(), 4)
 	var passengers: Array[int] = []
@@ -223,3 +233,38 @@ func _update_curb() -> void:
 	_curb_eta = elapsed + TRAVEL
 	_next_vehicle = elapsed + 2.9
 	vehicle_arriving.emit(passengers, TRAVEL)
+
+
+func train_countdown() -> float:
+	if rail_interval <= 0.0:
+		return -1.0
+	return maxf(0.0, (_rail_eta if not _rail.is_empty() else _next_train) - elapsed)
+
+func _reserving_for_train() -> bool:
+	return rail_interval > 0.0 and _rail.is_empty() and elapsed < _next_train and _next_train - elapsed <= 3.6 and _entry.size() <= 7
+
+func _update_rail() -> void:
+	if rail_interval <= 0.0:
+		return
+	if not _rail.is_empty() and elapsed >= _rail_eta:
+		for p in _rail:
+			if p.y == 1:
+				bags.append(p.x)
+				passenger_moved.emit(p.x, "rail", "bags", -1)
+			else:
+				security.append(p.x)
+				passenger_moved.emit(p.x, "rail", "security", -1)
+		_rail.clear()
+	if elapsed < _next_train or not _rail.is_empty():
+		return
+	_next_train += rail_interval
+	if _entry.is_empty():
+		return
+	var passengers: Array[int] = []
+	for _i in range(mini(_entry.size(), 7)):
+		var p: Vector2i = _entry.pop_front()
+		_rail.append(p)
+		passengers.append(p.x)
+	const TRAVEL := 1.8
+	_rail_eta = elapsed + TRAVEL
+	train_arriving.emit(passengers, TRAVEL)
