@@ -43,6 +43,7 @@ func _ready() -> void:
 	add_child(floor_map)
 	game.passenger_moved.connect(floor_map.passenger_moved)
 	game.vehicle_arriving.connect(floor_map.vehicle_arriving)
+	game.train_arriving.connect(floor_map.train_arriving)
 	_start_airport()
 	add_button("routes", Rect2(295, 35, 78, 43), "Routes", _choose_route)
 	add_button("pause", Rect2(383, 35, 75, 43), "Pause", _pause_toggle)
