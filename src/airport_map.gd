@@ -6,7 +6,7 @@ const STONE := Color("#fff3d8")
 const WALL := Color("#f7e4bc")
 const APRON := Color("#bed3cc")
 const ROUTE := Color("#a9b4a1")
-const ROAD := Color("#425260")
+const ROAD := Color("#586f7c")
 # Ramp, wall finish, room lining. Flight marks never change with the theme.
 const PALETTES := [
 	["#bed3cc", "#fff3d8", "#f7e4bc"],
@@ -38,7 +38,7 @@ const GATE_HALL_Y := 124.0
 const ARRIVALS_HALL_Y := 104.0
 const PLANE_DOOR_Y := 48.0
 const GATE_DOOR_Y := 100.0
-const LANE_INK := Color("#bec8b5")
+const LANE_INK := Color("#a7c4bf")
 
 var sim
 var page := 0
@@ -302,7 +302,7 @@ func caption(pos: Vector2, value: String, px := 12, colour_override := INK) -> v
 	draw_set_transform(Vector2.ZERO)
 
 func route(points: Array[Vector2], color: Color, width := 4.0) -> void:
-	draw_polyline(PackedVector2Array(points), color, width, true)
+	draw_polyline(PackedVector2Array(points), color, maxf(1.2, width * sqrt(_sprite_ratio())), true)
 
 func mark(at: Vector2, id: int, r := 4.5) -> void:
 	var fill := colour(id)
@@ -321,26 +321,57 @@ func mark(at: Vector2, id: int, r := 4.5) -> void:
 	draw_set_transform(Vector2.ZERO)
 
 func _plane(pos: Vector2, body: Color) -> void:
-	var outline := PackedVector2Array([Vector2(0,-26), Vector2(5,-19), Vector2(5,-8), Vector2(24,8), Vector2(22,13), Vector2(5,6), Vector2(4,20), Vector2(11,25), Vector2(0,22), Vector2(-11,25), Vector2(-4,20), Vector2(-5,6), Vector2(-22,13), Vector2(-24,8), Vector2(-5,-8), Vector2(-5,-19)])
-	draw_set_transform(pos, 0.0, Vector2(1.20, 1.13 * _sprite_ratio()))
-	draw_colored_polygon(outline, body)
-	draw_line(Vector2(0,-16), Vector2(0,16), Color("#f6f3df"), 2, true)
+	# Original cutaway illustration: separate wings, turbines, fuselage, and livery.
+	var wings := PackedVector2Array([Vector2(-7,-9), Vector2(-53,10), Vector2(-52,17),
+		Vector2(-8,10), Vector2(8,10), Vector2(52,17), Vector2(53,10), Vector2(7,-9)])
+	var tail := PackedVector2Array([Vector2(-5,20), Vector2(-23,29), Vector2(-23,34),
+		Vector2(-5,31), Vector2(5,31), Vector2(23,34), Vector2(23,29), Vector2(5,20)])
+	var cabin := PackedVector2Array([Vector2(0,-42), Vector2(5,-39), Vector2(8,-33),
+		Vector2(9,-25), Vector2(8,10), Vector2(5,29), Vector2(2,38), Vector2(-2,38),
+		Vector2(-5,29), Vector2(-8,10), Vector2(-9,-25), Vector2(-8,-33), Vector2(-5,-39)])
+	var ratio := Vector2(1.0, _sprite_ratio())
+	var border := Color("#527382")
+	draw_set_transform(pos + Vector2(3, 4), 0.0, ratio)
+	for layer in [wings, tail, cabin]:
+		draw_colored_polygon(layer, Color("#20374538"))
+	draw_set_transform(pos, 0.0, ratio)
+	for layer in [wings, tail, cabin]:
+		draw_colored_polygon(layer, Color("#cadce1") if layer == wings else (body if layer == tail else Color("#f5fbfc")))
+		var contour: PackedVector2Array = layer.duplicate()
+		contour.append(layer[0])
+		draw_polyline(contour, border, 1.2, true)
+	for side in [-1, 1]:
+		tile(Rect2(side * 22.0 - 4.8, -4, 9.6, 16), border, 3)
+		tile(Rect2(side * 22.0 - 3.5, -4, 7, 13), body, 3)
+		draw_line(Vector2(side * 6.2, -20), Vector2(side * 5.4, 20), body, 1.5, true)
+		for row in range(6):
+			draw_circle(Vector2(side * 4.2, -17 + row * 5.7), 0.95, border, true, -1, true)
+	draw_polyline(PackedVector2Array([Vector2(-5,-29), Vector2(0,-32), Vector2(5,-29)]), border, 3.0, true)
+	draw_line(Vector2(0, 19), Vector2(0, 34), body, 3.0, true)
 	draw_set_transform(Vector2.ZERO)
+
+func _room(bounds: Rect2, accent: Color) -> void:
+	tile(bounds.grow(1), accent.darkened(0.22), 9)
+	tile(bounds, Color("#f6fcfb").lerp(accent, 0.23), 8)
+	tile(Rect2(bounds.position + Vector2(8, 6), Vector2(3, 10)), accent.darkened(0.2), 2)
 
 func _gate(world_slot: int) -> void:
 	var x := gate_x(world_slot)
 	var active: bool = world_slot < sim.gates.size()
 	var flight = sim.gates[world_slot] if active else null
-	draw_line(Vector2(x - 30, 48), Vector2(x + 30, 48), STONE, 2, true)
-	draw_line(Vector2(x, PLANE_DOOR_Y), Vector2(x, GATE_DOOR_Y), Color("#889fa2"), 11, true)
-	draw_line(Vector2(x, PLANE_DOOR_Y), Vector2(x, GATE_DOOR_Y), Color("#c6d9d3"), 7, true)
-	tile(Rect2(x - 26, 77, 52, 20), Color("#d0e8da") if active else Color("#d9d4c7"), 5)
+	var stand := Rect2(x - 78, 23, 156, 57)
+	tile(stand, Color("#d8e8e8"), 10)
+	for mark_y in [29.0, 73.0]:
+		draw_dashed_line(Vector2(x - 63, mark_y), Vector2(x + 63, mark_y), Color("#fbf2d3"), 1.2, 7.0, true, true)
+	draw_line(Vector2(x, PLANE_DOOR_Y), Vector2(x, GATE_DOOR_Y), Color("#839ea9"), 13, true)
+	draw_line(Vector2(x, PLANE_DOOR_Y), Vector2(x, GATE_DOOR_Y), Color("#eef6f6"), 9, true)
+	tile(Rect2(x - 26, 77, 52, 20), Color("#e6f7f5") if active else Color("#dddeda"), 5)
 	caption(Vector2(x - 19, 91), "GATE " + String.chr(65 + world_slot), 11)
 	if active:
 		_podium(Vector2(x + 29, 113))
 	if flight == null:
 		if not active:
-			caption(Vector2(x - 20, 47), "locked", 11)
+			caption(Vector2(x - 18, 50), "Locked", 11, INK.lightened(0.14))
 		return
 	var slide := 0.0
 	if flight.phase == "landing":
@@ -348,28 +379,34 @@ func _gate(world_slot: int) -> void:
 	elif flight.phase == "departing":
 		slide = (2.0 - float(flight.remaining)) * -22.0
 	_plane(Vector2(x, 48 if reduced_motion else 48 + slide), colour(flight.id))
-	mark(Vector2(x + 33, 39), flight.id)
-	caption(Vector2(x + 42, 43), sim.flight_label(flight.id), 14)
-	caption(Vector2(x + 37, 59), "%d/%d" % [flight.boarded, flight.seats], 11)
+	tile(Rect2(x + 59, 46, 42, 24), Color("#eef7f7"), 4)
+	mark(Vector2(x + 65, 52), flight.id, 3.1)
+	caption(Vector2(x + 71, 55), sim.flight_label(flight.id), 10)
+	caption(Vector2(x + 69, 63), "%d/%d" % [flight.boarded, flight.seats], 9)
 
 func _draw() -> void:
 	if sim == null:
 		return
 	var palette: Array = PALETTES[clampi(int(sim.shift) - 1, 0, PALETTES.size() - 1)]
-	tile(Rect2(0, 0, 436, 380), Color(palette[0]), 15)
+	tile(Rect2(0, 0, 436, 380), Color("#c5dfe5").lerp(Color(palette[0]), 0.35), 15)
 	_draw_region(int(sim.shift))
-	tile(Rect2(7, 82, 422, 253), Color("#b9c6bc"), 13)
-	tile(Rect2(9, 84, 418, 249), Color(palette[1]).lerp(Color("#fbf9ef"), 0.65), 12)
+	tile(Rect2(8, 84, 421, 253), Color("#9fbbc1"), 13)
+	tile(Rect2(7, 82, 422, 253), Color("#adc7ca"), 13)
+	tile(Rect2(9, 84, 418, 249), Color("#f9fcf7").lerp(Color(palette[1]), 0.14), 12)
+	for y in range(115, 332, 12):
+		draw_line(Vector2(15, y), Vector2(421, y), Color("#c3d4ce36"), 0.55)
+	for x in range(16, 425, 24):
+		draw_line(Vector2(x, 114), Vector2(x, 329), Color("#c3d4ce36"), 0.55)
 	tile(Rect2(14, 94, 408, 19), Color("#e7f0ec"), 6)
 	route([Vector2(22, ARRIVALS_HALL_Y), Vector2(EXIT.x, ARRIVALS_HALL_Y), EXIT], Color("#80b3bc"), 4)
 	caption(Vector2(20, 108), "ARRIVALS →", 10)
-	tile(Rect2(119, 124, 197, 67), Color(palette[2]).lerp(Color("#f9f7eb"), 0.55))
-	caption(Vector2(132, 142), "GATE LOUNGE", 12)
-	tile(Rect2(27, 222, 132, 72), Color(palette[2]).lerp(Color("#f9f7eb"), 0.55))
-	caption(Vector2(38, 239), "BAG DROP", 12)
-	tile(Rect2(241, 196, 122, 78), Color("#efe9d5"))
-	caption(Vector2(250, 213), "SECURITY", 12)
+	_room(Rect2(119, 129, 197, 63), Color("#96c4bb"))
+	_room(Rect2(27, 222, 132, 72), Color("#b3c9b1"))
+	_room(Rect2(241, 196, 122, 78), Color("#9fbac8"))
 	_draw_walking_lanes()
+	caption(Vector2(135, 141), "LOUNGE", 12)
+	caption(Vector2(43, 238), "CHECK-IN", 12)
+	caption(Vector2(255, 208), "SECURITY", 10)
 	_draw_facilities()
 	_draw_seats()
 	var staff := Vector2(139,241) if str(sim.worker) == "bags" else Vector2(345,216)
@@ -379,18 +416,23 @@ func _draw() -> void:
 	for i in range(sim.gates.size()):
 		var f = sim.gates[i]
 		draw_circle(Vector2(191 + i * 12, 12), 4, Color("#f6f4df") if f == null else colour(f.id))
-	caption(Vector2(15, 19), str(sim.profile["weather"]).to_upper(), 11)
-	for pos in [Vector2(22, 191),Vector2(360, 292),Vector2(171, 309)]:
-		draw_circle(pos, 7, Color("#779f73"), true, -1, true)
-		draw_circle(pos - Vector2(3, 4), 5, Color("#91b484"), true, -1, true)
+	caption(Vector2(323, 15), str(sim.profile["weather"]).to_upper(), 10)
+	for pos in [Vector2(32, 193), Vector2(375, 151), Vector2(358, 291), Vector2(174, 315)]:
+		tile(Rect2(pos.x - 5, pos.y + 2, 10, 6), Color("#919790"), 2)
+		draw_circle(pos, 7, Color("#518477"), true, -1, true)
+		draw_circle(pos - Vector2(3, 3), 4.5, Color("#91b9a1"), true, -1, true)
 	tile(Rect2(103,326,42,12), Color("#87c6c4"), 3)
 	tile(Rect2(373,326,36,12), Color("#94c8d1"), 3)
 	caption(Vector2(102, 322), "ENTRY", 10)
 	caption(Vector2(374, 322), "EXIT", 10)
 	tile(Rect2(0, 341, 436, 37), ROAD, 5)
 	for i in range(13):
-		draw_line(Vector2(10 + i * 34, 359), Vector2(25 + i * 34, 359), Color("#a9b5bc"), 1)
-	caption(Vector2(161, 352), "CURBSIDE", 10, Color("#f2eccc"))
+		var lane_x := 10.0 + i * 34.0
+		if absf(lane_x - ENTRY.x) > 29.0:
+			draw_line(Vector2(lane_x, 359), Vector2(lane_x + 15, 359), Color("#d9e7e9"), 1.1)
+	for stripe in range(5):
+		tile(Rect2(113, 343 + stripe * 4, 22, 1.5), Color("#e2eff0"), 0)
+	caption(Vector2(158, 351), "PASSENGER DROP-OFF", 9, Color("#e5eff1"))
 	if sim.rail_interval > 0:
 		_draw_rail()
 	for trip in _vehicles:
@@ -500,8 +542,7 @@ func _draw_rail() -> void:
 	draw_line(Vector2(409,173),Vector2(409,324),STONE,2)
 	draw_line(Vector2(423,173),Vector2(423,324),STONE,2)
 	tile(Rect2(354,266,51,23), Color("#c9b9e3"), 4)
-	caption(Vector2(359, 281), "RAIL", 11)
-	caption(Vector2(333, 254), "Train %ds" % ceili(sim.train_countdown()), 11)
+	caption(Vector2(359, 281), "EXPRESS", 9)
 	for train in _trains:
 		var t := float(train["age"])
 		var travel := float(train["travel"])

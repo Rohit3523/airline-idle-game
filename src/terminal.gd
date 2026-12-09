@@ -37,6 +37,7 @@ var gate_page := 0
 var selected_gate := 0
 var paused := true
 var show_help := true
+var upgrades_open := false
 var buttons: Dictionary = {}
 var font: Font = ThemeDB.fallback_font
 var layout := {"left": 0.0, "top": 0.0, "extra": 0.0, "bottom": 0.0}
@@ -65,8 +66,8 @@ func _layout_ui() -> void:
 	var left := float(layout["left"])
 	var top := float(layout["top"])
 	var extra := float(layout["extra"])
-	floor_map.position = Vector2(left + 12, top + 102)
-	floor_map.scale = Vector2(456.0 / 436.0, maxf(275.0, 417.0 + extra) / 380.0)
+	floor_map.position = Vector2(left + 12, top + 95)
+	floor_map.scale = Vector2(456.0 / 436.0, maxf(342.0, 513.0 + extra) / 380.0)
 	for key: String in buttons:
 		var b: Button = buttons[key]
 		var origin: Vector2 = b.get_meta("origin")
@@ -95,19 +96,21 @@ func _ready() -> void:
 	game.train_arriving.connect(floor_map.train_arriving)
 	game.train_arriving.connect(func(_group: Array[int], _time: float) -> void: audio_feedback.cue("train"))
 	_start_airport()
-	add_button("settings", Rect2(286, 25, 42, 42), "⚙", _show_settings)
+	add_button("settings", Rect2(301, 23, 42, 42), "⚙", _show_settings)
 	buttons["settings"].tooltip_text = "Settings"
-	add_button("routes", Rect2(332, 25, 64, 42), "Routes", _choose_route)
-	add_button("pause", Rect2(400, 25, 58, 42), "Pause", _pause_toggle)
+	add_button("routes", Rect2(348, 23, 58, 42), "Routes", _choose_route)
+	add_button("pause", Rect2(411, 23, 47, 42), "Pause", _pause_toggle)
 	for slot in range(6):
-		add_button("gate%d" % slot, Rect2(23 + slot * 74, 552, 64, 44), String.chr(65 + slot), _select_gate.bind(slot))
-	add_button("upgrade_bags", Rect2(31, 659, 199, 44), "Upgrade", _buy.bind("bags"))
-	add_button("upgrade_security", Rect2(250, 659, 199, 44), "Upgrade", _buy.bind("security"))
-	add_button("bags", Rect2(31, 703, 199, 44), "Assign crew", func() -> void: game.set_worker("bags"))
-	add_button("security", Rect2(250, 703, 199, 44), "Assign crew", func() -> void: game.set_worker("security"))
-	add_button("shop", Rect2(23, 749, 214, 44), "Expand gates", _buy_from_shop)
-	add_button("next", Rect2(242, 749, 215, 44), "Start airport", _advance)
-	_refresh_ui()
+		add_button("gate%d" % slot, Rect2(23 + slot * 73, 646, 66, 44), String.chr(65 + slot), _select_gate.bind(slot))
+	add_button("upgrade_bags", Rect2(29, 700, 111, 44), "Upgrade", _buy.bind("bags"))
+	add_button("upgrade_security", Rect2(247, 700, 111, 44), "Upgrade", _buy.bind("security"))
+	add_button("bags", Rect2(146, 700, 87, 44), "Assign crew", func() -> void: game.set_worker("bags"))
+	add_button("security", Rect2(364, 700, 87, 44), "Assign crew", func() -> void: game.set_worker("security"))
+	add_button("shop", Rect2(23, 698, 210, 44), "Expand gates", _buy_from_shop)
+	add_button("next", Rect2(245, 698, 212, 44), "Start airport", _advance)
+	add_button("airport_tab", Rect2(23, 749, 214, 44), "Airport", _set_upgrades.bind(false))
+	add_button("upgrade_tab", Rect2(243, 749, 214, 44), "Upgrades", _set_upgrades.bind(true))
+	_set_upgrades(false)
 	resized.connect(_layout_ui)
 	_layout_ui()
 
@@ -115,8 +118,8 @@ func add_button(key: String, area: Rect2, caption: String, callback: Callable) -
 	var b := Button.new()
 	b.set_meta("origin", area.position)
 	var primary := key in ["next", "upgrade_bags", "upgrade_security"]
-	var fill := Color("#225b53") if primary else Color("#f9f8f2")
-	var border := Color("#236359") if primary else Color("#c2d0c4")
+	var fill := Color("#1a655e") if primary else Color("#f9fcfb")
+	var border := Color("#1a655e") if primary else Color("#cadbdc")
 	var label_color := Color("#ffffff") if primary else INK
 	b.add_theme_color_override("font_color", label_color)
 	b.add_theme_color_override("font_hover_color", label_color)
@@ -125,8 +128,8 @@ func add_button(key: String, area: Rect2, caption: String, callback: Callable) -
 	b.add_theme_stylebox_override("normal", _button_skin(fill, border))
 	b.add_theme_stylebox_override("hover", _button_skin(fill.lightened(0.08), border))
 	b.add_theme_stylebox_override("pressed", _button_skin(fill.darkened(0.08), border))
-	b.add_theme_stylebox_override("disabled", _button_skin(Color("#dde6de"), Color("#cbd8ce")))
-	b.add_theme_font_size_override("font_size", 14 if key in ["routes", "pause"] else 15)
+	b.add_theme_stylebox_override("disabled", _button_skin(Color("#e6eded"), Color("#d9e4e6")))
+	b.add_theme_font_size_override("font_size", 13 if key in ["routes", "pause", "bags", "security"] else 15)
 	b.position = area.position
 	b.size = area.size
 	b.text = caption
@@ -295,6 +298,14 @@ func _save_progress() -> void:
 	if file.save(save_path) != OK:
 		push_warning("Could not save Meadowport progress.")
 
+func _set_upgrades(value: bool) -> void:
+	upgrades_open = value
+	for key in ["upgrade_tab", "airport_tab"]:
+		var tab: Button = buttons[key]
+		var active: bool = (key == "upgrade_tab") == value
+		tab.add_theme_stylebox_override("normal", _button_skin(Color("#d7eeeb") if active else Color("#f9fcfb"), Color("#bdd9d7")))
+	_refresh_ui()
+
 func _refresh_ui() -> void:
 	floor_map.page = gate_page
 	floor_map.frozen = paused
@@ -303,11 +314,11 @@ func _refresh_ui() -> void:
 	route.text = "Routes"
 	route.disabled = false
 	var pause_b: Button = buttons["pause"]
-	pause_b.disabled = show_help
+	pause_b.disabled = false
 	pause_b.text = "Pause" if not paused else "Play"
 	for slot in range(6):
 		var tab: Button = buttons["gate%d" % slot]
-		tab.visible = slot < gate_count
+		tab.visible = not upgrades_open and slot < gate_count
 		if not tab.visible:
 			continue
 		var flight := game.gates[slot]
@@ -317,79 +328,90 @@ func _refresh_ui() -> void:
 		var active := slot == selected_gate
 		if tab.get_meta("selected_gate", 0) != int(active) + 1:
 			tab.set_meta("selected_gate", int(active) + 1)
-			var fill := Color("#c3dfcf") if active else Color("#efefe5")
+			var fill := Color("#ceeae7") if active else Color("#f9fcfb")
 			tab.add_theme_stylebox_override("normal", _button_skin(fill, Color("#769990") if active else Color("#cfdbce")))
 	for station: String in ["bags", "security"]:
 		var staffing: Button = buttons[station]
-		staffing.text = "Crew assigned" if game.worker == station else "Move crew here"
+		staffing.visible = upgrades_open
+		staffing.text = "Staffed" if game.worker == station else "Add crew"
 		staffing.disabled = paused or game.worker == station
 		var upgrade: Button = buttons["upgrade_" + station]
 		var cost := _upgrade_cost(station)
-		upgrade.text = ("Upgrade   ·   %d" % cost) if cost > 0 else "Fully upgraded"
+		upgrade.visible = upgrades_open
+		upgrade.text = ("Upgrade %d" % cost) if cost > 0 else "Max level"
 		upgrade.disabled = paused or cost <= 0 or bank + game.cash < cost
 	var shop: Button = buttons["shop"]
+	shop.visible = not upgrades_open
 	shop.disabled = paused or gate_count >= game.max_gates or bank + game.cash < _gate_cost()
 	shop.text = "All gates open" if gate_count >= game.max_gates else ("Open Gate %s  ·  %d" % [String.chr(65 + gate_count), _gate_cost()])
 	var next_b: Button = buttons["next"]
-	next_b.visible = paused or (handled_ready_for_next())
+	next_b.visible = not upgrades_open and (paused or handled_ready_for_next())
 	next_b.disabled = false
 	next_b.text = ("Start airport" if show_help else "Resume") if paused else "Next airport"
 
+var _tiles: Dictionary = {}
+
 func tile(box: Rect2, fill: Color, corner := 14) -> void:
-	var style := StyleBoxFlat.new()
-	style.bg_color = fill
-	style.set_corner_radius_all(corner)
-	draw_style_box(style, box)
+	var key := [fill, corner]
+	if not _tiles.has(key):
+		var style := StyleBoxFlat.new()
+		style.bg_color = fill
+		style.set_corner_radius_all(corner)
+		_tiles[key] = style
+	draw_style_box(_tiles[key], box)
 
 func label_at(x: float, y: float, value: String, px: int, ink: Color = INK) -> void:
 	draw_string(font, Vector2(x, y), value, HORIZONTAL_ALIGNMENT_LEFT, -1, px, ink)
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color("#e8eee5"))
+	draw_rect(Rect2(Vector2.ZERO, size), Color("#dcebed"))
 	if game.profile.is_empty() or buttons.is_empty():
 		return
 	var left := float(layout["left"])
 	var top := float(layout["top"])
 	var footer := top + float(layout["extra"])
-	tile(Rect2(left + 12, top + 16, 456, 78), Color("#f9f8f2"), 13)
-	var airport_credit := "AIRPORT %02d / 10   •   %d CREDITS" % [level, bank + game.cash]
-	label_at(left + 23, top + 40, airport_credit, 13, MINT)
-	var airport_name := str(game.profile["name"])
-	var name_px := 27
-	while name_px > 18 and font.get_string_size(airport_name, HORIZONTAL_ALIGNMENT_LEFT, -1, name_px).x > 252:
-		name_px -= 1
-	label_at(left + 22, top + 71, airport_name, name_px)
+	tile(Rect2(left + 12, top + 14, 456, 76), Color("#f9fcfb"), 13)
+	draw_circle(Vector2(left + 28, top + 32), 6.0, Color("#d9a144"), true, -1, true)
+	draw_arc(Vector2(left + 28, top + 32), 3.1, 0.0, TAU, 14, Color("#fce2a7"), 1.0, true)
+	label_at(left + 39, top + 37, "%s credits" % str(bank + game.cash), 14, MINT)
+	label_at(left + 23, top + 66, str(game.profile["name"]), 26)
 	var handled := int(record.get(str(level), 0))
-	var target_line := "%d handled  ·  %d to unlock" % [handled, maxi(0, game.goal - handled)]
+	var detail := "%02d / 10   ·   %d to unlock next" % [level, maxi(0, game.goal - handled)]
 	if handled >= game.goal:
-		target_line = "%d handled  ·  %s" % [handled, "Next route unlocked" if level < Campaign.STAGES.size() else "Final hub"]
-	label_at(left + 23, top + 88, target_line, 13, MUTED)
-	tile(Rect2(left + 12, footer + 527, 456, 268), Color("#f9f8f2"), 13)
-	label_at(left + 24, footer + 546, "GATES", 13, MINT)
-	if selected_gate < game.gates.size():
-		var flight := game.gates[selected_gate]
-		var status := "Gate %s available" % String.chr(65 + selected_gate)
-		if flight != null:
-			status = "Gate %s  ·  FL %s  ·  %s" % [String.chr(65 + selected_gate), Model.flight_label(flight.id), flight.phase.capitalize()]
-		label_at(left + 99, footer + 546, status, 14, MUTED)
-	_draw_station_card(left + 25, footer + 598, "Bag drop", "bags", game.bags.size())
-	_draw_station_card(left + 244, footer + 598, "Security", "security", game.security.size())
+		detail = "%02d / 10   ·   %d departures" % [level, handled]
+	label_at(left + 24, top + 83, detail, 12, MUTED)
+	tile(Rect2(left + 12, footer + 618, 456, 180), Color("#f9fcfb"), 13)
+	if upgrades_open:
+		_draw_station_card(left + 23, footer + 625, "Check-in", "bags", game.bags.size())
+		_draw_station_card(left + 241, footer + 625, "Security", "security", game.security.size())
+	else:
+		var state := "Available"
+		if selected_gate < game.gates.size():
+			var flight := game.gates[selected_gate]
+			if flight != null:
+				state = "FL %s  ·  %s" % [Model.flight_label(flight.id), flight.phase.capitalize()]
+		label_at(left + 24, footer + 638, "GATE %s" % String.chr(65 + selected_gate), 13, MINT)
+		label_at(left + 95, footer + 638, state, 14)
+		if not paused and not handled_ready_for_next():
+			label_at(left + 250, footer + 725, "Flights dock automatically", 13, MUTED)
+	var active_tab: Button = buttons["upgrade_tab" if upgrades_open else "airport_tab"]
+	tile(Rect2(active_tab.position.x, footer + 791, active_tab.size.x, 4), Color("#2d8d7a"), 3)
 
 func _draw_station_card(x: float, y: float, title: String, station: String, waiting: int) -> void:
-	tile(Rect2(x, y, 211, 148), Color("#e9eee4"), 10)
-	label_at(x + 10, y + 23, title, 19)
+	tile(Rect2(x, y, 214, 119), Color("#e9f3f0"), 10)
+	label_at(x + 9, y + 23, title, 18)
 	var station_level := game.station_level(station)
-	var level_text := "Lv %d  ·  %.1fs per guest" % [station_level + 1, game.station_duration(station)]
+	var level_text := "Lv %d  ·  %.1fs" % [station_level + 1, game.station_duration(station)]
 	if station_level < Model.MAX_STATION_LEVEL:
-		level_text = "Lv %d  ·  %.1fs → %.1fs" % [station_level + 1, game.station_duration(station), game.station_duration(station, 1)]
-	label_at(x + 10, y + 43, level_text, 13, MUTED)
-	var waiting_text := "%d waiting" % waiting
+		level_text += " → %.1fs" % game.station_duration(station, 1)
+	label_at(x + 9, y + 44, level_text, 13, MUTED)
+	var waiting_text := "%d in line" % waiting
 	var waiting_width := font.get_string_size(waiting_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
-	label_at(x + 201 - waiting_width, y + 23, waiting_text, 12, MUTED)
+	label_at(x + 204 - waiting_width, y + 23, waiting_text, 12, MUTED)
 	var progress := clampf(game.station_progress(station), 0.0, 1.0)
-	tile(Rect2(x + 10, y + 49, 191, 5), Color("#d0ddd0"), 2)
+	tile(Rect2(x + 9, y + 54, 196, 6), Color("#cdded9"), 3)
 	if waiting > 0 and progress > 0.0:
-		tile(Rect2(x + 10, y + 49, 191 * progress, 5), Color("#4b8771"), 2)
+		tile(Rect2(x + 9, y + 54, 196 * progress, 6), Color("#34937e"), 3)
 
 func _show_settings() -> void:
 	paused = true
