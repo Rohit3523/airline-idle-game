@@ -108,6 +108,11 @@ func _exercise() -> void:
 	var terminal: Control = preload("res://src/terminal.tscn").instantiate()
 	terminal.save_path = "user://smoke-%d.cfg" % Time.get_ticks_usec()
 	root.add_child(terminal)
+	var tall: Dictionary = terminal.layout_for(Vector2(480, 1066), 28, 22)
+	check(is_equal_approx(float(tall["extra"]), 216.0), "Tall phones extend the terminal and reserve safe areas.")
+	check(is_equal_approx(float(tall["top"]) + float(tall["extra"]) + 777.0, 1021.0), "Bottom controls stay above the tall phone inset.")
+	var standard: Dictionary = terminal.layout_for(Vector2(480, 800))
+	check(is_zero_approx(float(standard["extra"])), "The original viewport baseline stays aligned.")
 	await process_frame
 	check(terminal.buttons.size() == 10 and terminal.paused, "Mobile controls mount and wait for the player.")
 	var start_button: Button = terminal.buttons["next"]
