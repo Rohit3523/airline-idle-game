@@ -114,7 +114,7 @@ func _exercise() -> void:
 	var standard: Dictionary = terminal.layout_for(Vector2(480, 800))
 	check(is_zero_approx(float(standard["extra"])), "The original viewport baseline stays aligned.")
 	await process_frame
-	check(terminal.buttons.size() == 10 and terminal.paused, "Mobile controls mount and wait for the player.")
+	check(terminal.buttons.size() == 14 and terminal.paused, "Mobile controls mount and wait for the player.")
 	var start_button: Button = terminal.buttons["next"]
 	start_button.pressed.emit()
 	check(not terminal.paused, "Start responds to the player button.")
@@ -125,6 +125,15 @@ func _exercise() -> void:
 	var shop_button: Button = terminal.buttons["shop"]
 	shop_button.pressed.emit()
 	check(terminal.gate_count == 3 and terminal.game.gates.size() == 3, "The first airport can unlock a third gate before shift end.")
+	check(terminal.selected_gate == 2 and terminal.buttons["gate2"].visible, "Opening a gate selects it and exposes its named control.")
+	terminal.game.inbound.append(terminal.game.manifest[2])
+	terminal.buttons["gate0"].pressed.emit()
+	check(terminal.selected_gate == 0 and terminal.buttons["dock"].disabled, "An occupied gate cannot receive an incoming aircraft.")
+	terminal.buttons["gate2"].pressed.emit()
+	check(terminal.buttons["dock"].text.contains("Gate C"), "The dock action identifies the selected gate.")
+	terminal.buttons["dock"].pressed.emit()
+	check(terminal.game.gates[2] == terminal.game.manifest[2], "The plane docks only at the explicitly selected gate.")
+
 	check(terminal.game.cash == 0 and terminal.gate_page == 1, "Gate purchase costs credits and reveals the new gate.")
 	shop_button.pressed.emit()
 	check(terminal.gate_count == 3, "The first airport caps the gate count at three.")
