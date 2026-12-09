@@ -436,6 +436,5 @@ func _set_sound(value: bool) -> void:
 
 func _set_motion(value: bool) -> void:
 	reduced_motion = value
-	if value:
-		floor_map.clear_motion()
+	floor_map.reduced_motion = value
 	_save_progress()

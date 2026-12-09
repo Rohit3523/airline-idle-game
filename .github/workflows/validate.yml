@@ -59,6 +59,7 @@ jobs:
           set -euo pipefail
           godot --headless --editor --path . --import 2>&1 | tee "$RUNNER_TEMP/godot-import.log"
           godot --headless --path . --script res://tests/smoke.gd 2>&1 | tee "$RUNNER_TEMP/godot-smoke.log"
-          if grep -E '^(SCRIPT ERROR|ERROR):' "$RUNNER_TEMP"/godot-{import,smoke}.log; then
+          godot --headless --path . --script res://tests/motion_contract.gd 2>&1 | tee "$RUNNER_TEMP/godot-motion.log"
+          if grep -E '^(SCRIPT ERROR|ERROR):' "$RUNNER_TEMP"/godot-{import,smoke,motion}.log; then
             exit 1
           fi

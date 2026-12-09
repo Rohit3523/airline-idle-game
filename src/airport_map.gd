@@ -31,7 +31,13 @@ var sim
 var page := 0
 var frozen := true
 var reduced_motion := false
-var _walkers: Array[Dictionary] = []
+# A flight color is not a passenger ID. Within each flight/station the simulation
+# processes passengers FIFO, so each transfer can reuse one visual identity.
+var _people: Dictionary = {}
+var _logical_queues: Dictionary = {}
+var _spots: Dictionary = {"bags": {}, "security": {}, "lounge": {}}
+var _next_person := 0
+var _entry_delay: Dictionary = {}
 var _vehicles: Array[Dictionary] = []
 var _trains: Array[Dictionary] = []
 var _styles: Dictionary = {}
@@ -43,16 +49,21 @@ func _ready() -> void:
 
 func clear_motion() -> void:
 	_trains.clear()
-	_walkers.clear()
+	_people.clear()
+	_logical_queues.clear()
+	_entry_delay.clear()
+	for occupied: Dictionary in _spots.values():
+		occupied.clear()
+	_next_person = 0
 	_vehicles.clear()
 	queue_redraw()
 
 func _process(delta: float) -> void:
+	if reduced_motion:
+		_advance_people(0.0)
+	elif not frozen:
+		_advance_people(delta)
 	if not frozen:
-		for i in range(_walkers.size() - 1, -1, -1):
-			_walkers[i]["age"] += delta
-			if _walkers[i]["age"] >= _walkers[i]["duration"]:
-				_walkers.remove_at(i)
 		for i in range(_vehicles.size() - 1, -1, -1):
 			_vehicles[i]["age"] += delta
 			if _vehicles[i]["age"] > float(_vehicles[i]["travel"]) + 1.8:
@@ -74,25 +85,99 @@ func vehicle_arriving(passengers: Array[int], travel: float) -> void:
 	_vehicles.append({"age": 0.0, "travel": travel, "size": passengers.size()})
 
 func passenger_moved(id: int, source: String, destination: String, gate: int) -> void:
-	if reduced_motion:
-		return
+	if source in ["entry", "rail", "arrival"]:
+		var uid := _next_person
+		_next_person += 1
+		_people[uid] = {"id": id, "moves": [], "leg": {}, "station": "", "spot": -1,
+			"position": Vector2.ZERO, "dwell": 0.0, "delay": float(_entry_delay.get(source, 0.0))}
+		# The model may unload a whole vehicle in one tick; space people at its door.
+		_entry_delay[source] = minf(float(_people[uid]["delay"]) + 0.075, 1.2)
+		_enqueue_move(uid, source, destination, gate)
+	else:
+		var key := Vector2i(id, _station_index(source))
+		var line: Array = _logical_queues.get(key, [])
+		if not line.is_empty():
+			var uid: int = line.pop_front()
+			if line.is_empty():
+				_logical_queues.erase(key)
+			_enqueue_move(uid, source, destination, gate)
+
+func _station_index(station: String) -> int:
+	return ["bags", "security", "lounge"].find(station)
+
+func _enqueue_move(uid: int, source: String, destination: String, gate: int) -> void:
+	var p: Dictionary = _people[uid]
+	p["moves"].append({"source": source, "destination": destination, "gate": gate})
+	var station := _station_index(destination)
+	if station >= 0:
+		var key := Vector2i(int(p["id"]), station)
+		if not _logical_queues.has(key):
+			_logical_queues[key] = []
+		_logical_queues[key].append(uid)
+
+func _reserve_spot(station: String, uid: int) -> int:
+	var occupied: Dictionary = _spots[station]
+	var slot := 0
+	while occupied.has(slot):
+		slot += 1
+	occupied[slot] = uid
+	return slot
+
+func _seat_rect(slot: int) -> Rect2:
+	var column := slot % 8
+	return Rect2(136 + column * 17 + (18 if column >= 4 else 0), 149 + (slot >> 3) * 19, 14, 13 * _sprite_ratio())
+
+func _station_spot(station: String, slot: int) -> Vector2:
+	match station:
+		"bags":
+			return Vector2(43 + (slot % 7) * 15, 271 + mini(floori(slot / 7.0), 1) * 12)
+		"security":
+			return Vector2(252 + (slot % 7) * 15, 247 + mini(floori(slot / 7.0), 1) * 13)
+		"lounge":
+			if slot >= 16:
+				return Vector2(129 + ((slot - 16) % 13) * 14, 185)
+			return _seat_rect(slot).position + Vector2(7, 8 * _sprite_ratio())
+	return Vector2.ZERO
+
+func _seat_aisle_y(slot: int) -> float:
+	return 164.0 if slot < 8 else (182.0 if slot < 16 else 185.0)
+
+func _start_leg(uid: int, p: Dictionary) -> void:
+	var move: Dictionary = p["moves"].pop_front()
+	var source: String = move["source"]
+	var destination: String = move["destination"]
+	var gate: int = move["gate"]
 	var x := gate_x(gate)
 	var path: Array[Vector2] = []
+	var start: Vector2 = p["position"]
+	var previous_station: String = p["station"]
+	var previous_spot: int = p["spot"]
+	if not previous_station.is_empty():
+		_spots[previous_station].erase(int(p["spot"]))
+	p["station"] = ""
+	p["spot"] = -1
+	var slot := -1
+	var end := Vector2.ZERO
+	if _spots.has(destination):
+		slot = _reserve_spot(destination, uid)
+		end = _station_spot(destination, slot)
 	match [source, destination]:
 		["rail", "bags"]:
-			path = [Vector2(414, 281), Vector2(368, 281), Vector2(340, 302), Vector2(93, 302), BAG]
+			path = [Vector2(414, 281), Vector2(368, 281), Vector2(340, 302), Vector2(end.x, 302), end]
 		["rail", "security"]:
-			path = [Vector2(414, 281), Vector2(368, 281), Vector2(340, 302), Vector2(294, 302), SCAN]
-		["entry", "bags"]:
-			path = [Vector2(124, 360), ENTRY, Vector2(124, 302), Vector2(93, 302), BAG]
-		["entry", "security"]:
-			path = [Vector2(124, 360), ENTRY, Vector2(124, 302), Vector2(294, 302), SCAN]
+			path = [Vector2(414, 281), Vector2(368, 281), Vector2(340, 302), Vector2(end.x, 302), end]
+		["entry", "bags"], ["entry", "security"]:
+			path = [Vector2(124, 360), ENTRY, Vector2(124, 302), Vector2(end.x, 302), end]
 		["bags", "security"]:
-			path = [BAG, Vector2(93, 196), Vector2(294, 196), SCAN]
+			path = [start, Vector2(162, start.y), Vector2(182, 249), end]
 		["security", "lounge"]:
-			path = [SCAN, Vector2(294, 184), Vector2(219, 184), LOUNGE]
+			var aisle_y := _seat_aisle_y(slot)
+			path = [start, Vector2(368, start.y), Vector2(368, 183), Vector2(219, 183),
+				Vector2(219, aisle_y), Vector2(end.x, aisle_y), end]
 		["lounge", "boarding"]:
-			path = [LOUNGE, Vector2(219, 127), Vector2(x, 127), Vector2(x, 78), Vector2(x, 47)]
+			var aisle_y := _seat_aisle_y(previous_spot)
+			path = [start, Vector2(start.x, aisle_y), Vector2(219, aisle_y), Vector2(219, 127),
+				Vector2(x, 127), Vector2(x, 78), Vector2(x, 47)]
 		["arrival", "exit"]:
 			path = [Vector2(x, 47), Vector2(x, 104), Vector2(391, 104), Vector2(391, 289), EXIT]
 	if path.size() < 2:
@@ -100,9 +185,49 @@ func passenger_moved(id: int, source: String, destination: String, gate: int) ->
 	var length := 0.0
 	for i in range(path.size() - 1):
 		length += path[i].distance_to(path[i + 1])
-	if _walkers.size() >= 160:
-		_walkers.pop_front()
-	_walkers.append({"id":id,"points":path,"length":length,"age":0.0,"duration":clampf(length / 175.0, 0.35, 2.0),"gate":gate,"arriving":source == "arrival","destination":destination})
+	p["leg"] = {"points": path, "length": length, "age": 0.0,
+		"duration": clampf(length / 185.0, 0.25, 2.0), "gate": gate,
+		"arriving": source == "arrival", "destination": destination, "spot": slot}
+
+func _advance_people(delta: float) -> void:
+	for source in _entry_delay.keys():
+		_entry_delay[source] = maxf(0.0, float(_entry_delay[source]) - delta)
+	for uid: int in _people.keys():
+		var p: Dictionary = _people[uid]
+		var remaining := delta
+		var delay := float(p["delay"])
+		if not reduced_motion and delay > remaining:
+			p["delay"] = delay - remaining
+			continue
+		remaining = maxf(0.0, remaining - delay)
+		p["delay"] = 0.0
+		while true:
+			var dwell := float(p["dwell"])
+			if not reduced_motion and remaining < dwell:
+				p["dwell"] = dwell - remaining
+				break
+			remaining = maxf(0.0, remaining - dwell)
+			p["dwell"] = 0.0
+			if p["leg"].is_empty():
+				if p["moves"].is_empty():
+					break
+				_start_leg(uid, p)
+			var leg: Dictionary = p["leg"]
+			if leg.is_empty():
+				break
+			var needed := float(leg["duration"]) - float(leg["age"])
+			if not reduced_motion and remaining < needed:
+				leg["age"] = float(leg["age"]) + remaining
+				break
+			remaining = maxf(0.0, remaining - needed)
+			p["leg"] = {}
+			if int(leg["spot"]) < 0:
+				_people.erase(uid)
+				break
+			p["station"] = leg["destination"]
+			p["spot"] = leg["spot"]
+			p["position"] = leg["points"].back()
+			p["dwell"] = 0.16 if p["station"] == "lounge" else 0.0
 
 func gate_x(gate: int) -> float:
 	return 102.0 if posmod(gate, 2) == 0 else 327.0
@@ -119,14 +244,21 @@ func tile(rect: Rect2, fill: Color, radius := 8) -> void:
 		_styles[key] = style
 	draw_style_box(_styles[key], rect)
 
+func _sprite_ratio() -> float:
+	return clampf(scale.x / maxf(scale.y, 0.01), 0.44, 1.4)
+
 func caption(pos: Vector2, value: String, px := 12, colour_override := INK) -> void:
-	draw_string(_font, pos, value, HORIZONTAL_ALIGNMENT_LEFT, -1, px, colour_override)
+	draw_set_transform(pos, 0.0, Vector2(1.0, _sprite_ratio()))
+	draw_string(_font, Vector2.ZERO, value, HORIZONTAL_ALIGNMENT_LEFT, -1, px, colour_override)
+	draw_set_transform(Vector2.ZERO)
 
 func route(points: Array[Vector2], color: Color, width := 4.0) -> void:
 	draw_polyline(PackedVector2Array(points), color, width, true)
 
 func mark(at: Vector2, id: int, r := 4.5) -> void:
 	var fill := colour(id)
+	draw_set_transform(at, 0.0, Vector2(1.0, _sprite_ratio()))
+	at = Vector2.ZERO
 	match posmod(id, 4):
 		0:
 			draw_colored_polygon(PackedVector2Array([at + Vector2(0,-r), at + Vector2(r,r), at + Vector2(-r,r)]), fill)
@@ -137,18 +269,14 @@ func mark(at: Vector2, id: int, r := 4.5) -> void:
 		3:
 			draw_colored_polygon(PackedVector2Array([at + Vector2(0,-r), at + Vector2(r,0), at + Vector2(0,r), at + Vector2(-r,0)]), fill)
 
-func _queue(data: Array, origin: Vector2, columns: int) -> void:
-	for i in range(mini(data.size(), columns * 2)):
-		mark(origin + Vector2((i % columns) * 15, floorf(i / float(columns)) * 13), data[i], 4.1)
-	if data.size() > columns * 2:
-		caption(origin + Vector2(0, 30), "+%d more" % (data.size() - columns * 2), 10)
+	draw_set_transform(Vector2.ZERO)
 
 func _plane(pos: Vector2, body: Color) -> void:
 	var outline := PackedVector2Array([Vector2(0,-26), Vector2(5,-19), Vector2(5,-8), Vector2(24,8), Vector2(22,13), Vector2(5,6), Vector2(4,20), Vector2(11,25), Vector2(0,22), Vector2(-11,25), Vector2(-4,20), Vector2(-5,6), Vector2(-22,13), Vector2(-24,8), Vector2(-5,-8), Vector2(-5,-19)])
-	for i in range(outline.size()):
-		outline[i] += pos
+	draw_set_transform(pos, 0.0, Vector2(1.0, _sprite_ratio()))
 	draw_colored_polygon(outline, body)
-	draw_line(pos + Vector2(0,-16), pos + Vector2(0,16), Color("#f6f3df"), 2, true)
+	draw_line(Vector2(0,-16), Vector2(0,16), Color("#f6f3df"), 2, true)
+	draw_set_transform(Vector2.ZERO)
 
 func _gate(world_slot: int) -> void:
 	var x := gate_x(world_slot)
@@ -194,9 +322,7 @@ func _draw() -> void:
 	route([Vector2(124,302),Vector2(294,302),SCAN,Vector2(294,184),Vector2(219,184),LOUNGE], ROUTE, 3)
 	route([Vector2(gate_x(0), 109),Vector2(gate_x(0),127),Vector2(gate_x(1),127),Vector2(gate_x(1),109)], ROUTE, 3)
 	_draw_facilities()
-	_queue(_queued(sim.bags, "bags"), Vector2(43, 272), 6)
-	_queue(_queued(sim.security, "security"), Vector2(251, 249), 6)
-	_draw_seats(_queued(sim.ready, "lounge"))
+	_draw_seats()
 	var staff := Vector2(139,241) if str(sim.worker) == "bags" else Vector2(345,216)
 	draw_circle(staff, 5, Color("#07816f"), true, -1, true)
 	for i in range(2):
@@ -220,10 +346,26 @@ func _draw() -> void:
 		_draw_rail()
 	for trip in _vehicles:
 		_draw_vehicle(trip)
-	for walker in _walkers:
-		if int(walker["gate"]) >= 0 and (int(walker["gate"]) >> 1) != page:
-			continue
-		_draw_walker(walker)
+	var overflow := {"bags": 0, "security": 0, "lounge": 0}
+	for p: Dictionary in _people.values():
+		var leg: Dictionary = p["leg"]
+		if not leg.is_empty():
+			var gate: int = leg["gate"]
+			if gate < 0 or (gate >> 1) == page:
+				_draw_walker(leg, int(p["id"]))
+		elif not str(p["station"]).is_empty():
+			var station: String = p["station"]
+			var limit := 29 if station == "lounge" else 14
+			if int(p["spot"]) < limit:
+				mark(p["position"], int(p["id"]), 4.1)
+			else:
+				overflow[station] += 1
+	if overflow["bags"] > 0:
+		caption(Vector2(117, 292), "+%d" % overflow["bags"], 10)
+	if overflow["security"] > 0:
+		caption(Vector2(328, 270), "+%d" % overflow["security"], 10)
+	if overflow["lounge"] > 0:
+		caption(Vector2(274, 141), "+%d" % overflow["lounge"], 10)
 
 func _draw_vehicle(trip: Dictionary) -> void:
 	var t := float(trip["age"])
@@ -233,21 +375,25 @@ func _draw_vehicle(trip: Dictionary) -> void:
 		x = lerpf(124.0, 474.0, clampf((t - travel - 0.4) / 1.4, 0.0, 1.0))
 	var bus := int(trip["size"]) >= 3
 	var width := 43.0 if bus else 23.0
-	tile(Rect2(x - width / 2, 363, width, 11), Color("#ffca66") if bus else Color("#dc997d"), 4)
-	tile(Rect2(x - width * 0.23, 365, width * 0.54, 6), ROAD, 2)
+	tile(Rect2(x - width / 2, 363, width, 11 * _sprite_ratio()), Color("#ffca66") if bus else Color("#dc997d"), 4)
+	tile(Rect2(x - width * 0.23, 365, width * 0.54, 6 * _sprite_ratio()), ROAD, 2)
 
-func _draw_walker(w: Dictionary) -> void:
+func _draw_walker(w: Dictionary, id: int) -> void:
 	var points: Array[Vector2] = w["points"]
 	var left := float(w["length"]) * float(w["age"]) / float(w["duration"])
 	for i in range(points.size() - 1):
 		var len := points[i].distance_to(points[i + 1])
 		if left <= len and len > 0:
 			var at := points[i].lerp(points[i + 1], left / len)
-			draw_circle(at, 6.4, STONE, true, -1, true)
+			var progress := float(w["age"]) / float(w["duration"])
+			at.y += sin(float(w["age"]) * TAU * 6.0) * sin(progress * PI) * 1.2
+			draw_set_transform(at, 0.0, Vector2(1.0, _sprite_ratio()))
+			draw_circle(Vector2.ZERO, 6.4, STONE, true, -1, true)
 			if w["arriving"]:
-				draw_arc(at, 4.6, 0.0, TAU, 18, colour(w["id"]), 2, true)
-			else:
-				mark(at, w["id"])
+				draw_arc(Vector2.ZERO, 4.6, 0.0, TAU, 18, colour(id), 2, true)
+			draw_set_transform(Vector2.ZERO)
+			if not w["arriving"]:
+				mark(at, id)
 			return
 		left -= len
 
@@ -276,13 +422,6 @@ func _draw_rail() -> void:
 				tile(Rect2(410,pane,12,7), Color("#f7e8bd"), 2)
 
 
-func _queued(ids: Array, destination: String) -> Array:
-	var visible := ids.duplicate()
-	for walker in _walkers:
-		if str(walker["destination"]) == destination:
-			visible.erase(int(walker["id"]))
-	return visible
-
 func _draw_facilities() -> void:
 	# Two check-in desks and a recessed baggage scale.
 	for i in range(2):
@@ -309,20 +448,18 @@ func _podium(pos: Vector2) -> void:
 	tile(Rect2(pos - Vector2(3, 3), Vector2(8, 6)), Color("#2d4c57"), 2)
 	draw_line(pos + Vector2(-1, 1), pos + Vector2(4, 1), Color("#9edcbf"), 1)
 
-func _draw_seats(waiting: Array) -> void:
-	# Two four-chair banks face an aisle; each visible seat is backed by the real queue.
+func _draw_seats() -> void:
+	# Two banks of backed chairs with visible armrests and a central aisle.
+	for row_index in range(2):
+		for bank in range(2):
+			var first := _seat_rect(row_index * 8 + bank * 4)
+			tile(Rect2(first.position - Vector2(2, 2), Vector2(69, 17 * _sprite_ratio())), Color("#c4c6a9"), 3)
 	for i in range(16):
-		var row_index := i >> 3
-		var column := i % 8
-		var x := 136 + column * 18 + (18 if column >= 4 else 0)
-		var y := 149 + row_index * 20
-		tile(Rect2(x, y, 14, 14), Color("#8eb6a7"), 3)
-		tile(Rect2(x, y, 14, 4), Color("#507d76"), 2)
-		if i < waiting.size():
-			mark(Vector2(x + 7, y + 9), int(waiting[i]), 4.1)
-	if waiting.size() > 16:
-		caption(Vector2(263, 185), "+%d standing" % (waiting.size() - 16), 10)
-
+		var chair := _seat_rect(i)
+		tile(chair, Color("#8eb6a7"), 3)
+		tile(Rect2(chair.position, Vector2(14, 4 * _sprite_ratio())), Color("#507d76"), 2)
+		draw_line(chair.position + Vector2(1, 5 * _sprite_ratio()), chair.position + Vector2(1, 11 * _sprite_ratio()), Color("#618983"), 1)
+		draw_line(chair.position + Vector2(13, 5 * _sprite_ratio()), chair.position + Vector2(13, 11 * _sprite_ratio()), Color("#618983"), 1)
 
 func _draw_region(region: int) -> void:
 	# Silhouettes stay outside the terminal walkways and the approach stands.
