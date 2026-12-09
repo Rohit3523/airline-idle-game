@@ -142,8 +142,15 @@ func _exercise() -> void:
 	var start_button: Button = terminal.buttons["next"]
 	start_button.pressed.emit()
 	check(not terminal.paused, "Start responds to the player button.")
+	var map_top: Vector2 = terminal.floor_map.position
+	var map_scale: Vector2 = terminal.floor_map.scale
+	check(terminal.buttons["gate0"].visible and not terminal.buttons["upgrade_bags"].visible, "Airport view shows only gate controls.")
+	terminal.buttons["upgrade_tab"].pressed.emit()
+	check(terminal.buttons["upgrade_bags"].visible and not terminal.buttons["gate0"].visible, "Upgrades replaces gate controls without covering the terminal.")
+	check(terminal.floor_map.position == map_top and terminal.floor_map.scale == map_scale, "Switching panels leaves the live map in place.")
 	terminal.buttons["bags"].pressed.emit()
 	check(terminal.game.worker == "bags", "Staff control moves the floater.")
+	terminal.buttons["airport_tab"].pressed.emit()
 	terminal.game.cash = 24
 	var shop_button: Button = terminal.buttons["shop"]
 	var arriving: Model.Flight = terminal.game.manifest[2]
@@ -159,6 +166,7 @@ func _exercise() -> void:
 	await process_frame
 	check(terminal.unlocked == 2 and terminal.record["1"] == terminal.game.goal and not terminal.paused, "Reaching the goal unlocks another airport without stopping this one.")
 	var base_speed: float = terminal.game.station_duration("bags")
+	terminal.buttons["upgrade_tab"].pressed.emit()
 	terminal.buttons["upgrade_bags"].pressed.emit()
 	check(terminal.game.station_level("bags") == 1 and terminal.game.station_duration("bags") < base_speed, "An in-session upgrade affects the running station.")
 	var routes_button: Button = terminal.buttons["routes"]
