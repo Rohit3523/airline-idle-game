@@ -50,20 +50,48 @@ func _exercise() -> void:
 	advance(sim, 0.6)
 	check(f.boarded == seated + 1, "A passenger boards the correct flight.")
 
+	var held := Model.new()
+	held.start()
+	var held_flight := held.gates[0]
+	held_flight.phase = "boarding"
+	held_flight.boarded = held_flight.seats
+	var completing_walk := [true]
+	held.boarding_pending = func(id: int) -> bool: return id == held_flight.id and completing_walk[0]
+	advance(held, 4.0)
+	check(held_flight.phase == "boarding", "A boarding walk holds the aircraft at its gate.")
+	completing_walk[0] = false
+	advance(held, 0.1)
+	check(held_flight.phase == "departing", "The aircraft departs when the final walk ends.")
+	advance(held, 2.0)
+	check(held.cash == 34, "A departure pays exactly once.")
+
+	var counter := Model.new()
+	counter.start()
+	for airplane in counter.manifest:
+		airplane.released = airplane.seats
+	advance(counter, 8.0)
+	counter.bags.append(0)
+	var waiting_for_walk := [true]
+	counter.station_front_present = func(_station: String, _id: int) -> bool: return not waiting_for_walk[0]
+	advance(counter, 4.0)
+	check(is_zero_approx(counter.station_progress("bags")), "No check-in work happens before the passenger gets to the counter.")
+	waiting_for_walk[0] = false
+	var base_duration := counter.station_duration("bags")
+	advance(counter, base_duration - 0.10)
+	check(counter.bags.size() == 1 and counter.station_progress("bags") > 0.8, "A station needs the full service interval.")
+	advance(counter, 0.15)
+	check(counter.bags.is_empty() and counter.security.size() == 1, "Completing check-in sends the passenger to security.")
+	var security_time := counter.station_duration("security")
+	check(counter.upgrade_station("security") and counter.station_duration("security") < security_time, "Upgrades shorten security service.")
+	advance(counter, counter.station_duration("security") + 0.05)
+	check(counter.security.is_empty(), "Security finishes at the upgraded speed.")
+
 	sim.start()
-	for _i in range(ceili(sim.time_limit) * 20):
-		for g in range(2):
-			if sim.gates[g] == null:
-				sim.dock(g)
+	for _i in range(12000):
 		sim.set_worker("bags" if sim.bags.size() > sim.security.size() else "security")
 		sim.step(0.05)
-		if sim.ended:
-			break
-	check(sim.flights_departed == 4, "A balanced first shift must be winnable.")
-	check(sim.cash == 142, "A departure must settle each flight reward once.")
-	check(not sim.dock(0), "An ended shift rejects a new inbound flight.")
-	advance(sim, 10)
-	check(sim.cash == 142, "An ended shift must not pay extra rewards.")
+	check(sim.flights_departed > 20 and sim.elapsed >= 599.0, "Flights automatically dock and continue long beyond the old countdown.")
+	check(sim.manifest.size() == 4 and sim.cash > 142, "Endless play keeps the flight pool bounded while earning more.")
 
 	var animated := Model.new()
 	animated.passenger_moved.connect(func(_id: int, from: String, to: String, _gate: int) -> void:
@@ -92,16 +120,13 @@ func _exercise() -> void:
 	check(rail_walkers == train_sizes[0], "Only arrived trains release their actual passengers into the terminal.")
 
 	for stage in range(1, 11):
-		sim.start(stage, false, false)
-		for _i in range(ceili(sim.time_limit) * 20):
-			for g in range(sim.gates.size()):
-				if sim.gates[g] == null:
-					sim.dock(g)
+		sim.start(stage, 0, 0)
+		for _i in range(8000):
 			sim.set_worker("bags" if sim.bags.size() > sim.security.size() else "security")
 			sim.step(0.05)
-			if sim.ended:
+			if sim.flights_departed >= sim.goal:
 				break
-		print("%02d: %s - %d/%d departed, target %d" % [stage, sim.profile["name"], sim.flights_departed, sim.manifest.size(), sim.goal])
+		print("%02d: %s - target %d reached at %.1fs" % [stage, sim.profile["name"], sim.flights_departed, sim.elapsed])
 		check(sim.flights_departed >= sim.goal, "Airport %d must be clearable with its starting gates and no upgrades." % stage)
 	check(sim.manifest.size() == 12 and sim.gates.size() == 4 and sim.max_gates == 6, "The finale is the busiest, with six possible gates.")
 
@@ -110,43 +135,38 @@ func _exercise() -> void:
 	root.add_child(terminal)
 	var tall: Dictionary = terminal.layout_for(Vector2(480, 1066), 28, 22)
 	check(is_equal_approx(float(tall["extra"]), 216.0), "Tall phones extend the terminal and reserve safe areas.")
-	check(is_equal_approx(float(tall["top"]) + float(tall["extra"]) + 777.0, 1021.0), "Bottom controls stay above the tall phone inset.")
 	var standard: Dictionary = terminal.layout_for(Vector2(480, 800))
 	check(is_zero_approx(float(standard["extra"])), "The original viewport baseline stays aligned.")
 	await process_frame
-	check(terminal.buttons.size() == 14 and terminal.paused, "Mobile controls mount and wait for the player.")
+	check(terminal.paused and not terminal.buttons.has("dock"), "Mobile controls wait for the player without a manual docking action.")
 	var start_button: Button = terminal.buttons["next"]
 	start_button.pressed.emit()
 	check(not terminal.paused, "Start responds to the player button.")
-	var staff_button: Button = terminal.buttons["bags"]
-	staff_button.pressed.emit()
+	terminal.buttons["bags"].pressed.emit()
 	check(terminal.game.worker == "bags", "Staff control moves the floater.")
 	terminal.game.cash = 24
 	var shop_button: Button = terminal.buttons["shop"]
+	var arriving: Model.Flight = terminal.game.manifest[2]
+	terminal.game.inbound.append(arriving)
 	shop_button.pressed.emit()
-	check(terminal.gate_count == 3 and terminal.game.gates.size() == 3, "The first airport can unlock a third gate before shift end.")
-	check(terminal.selected_gate == 2 and terminal.buttons["gate2"].visible, "Opening a gate selects it and exposes its named control.")
-	terminal.game.inbound.append(terminal.game.manifest[2])
-	terminal.buttons["gate0"].pressed.emit()
-	check(terminal.selected_gate == 0 and terminal.buttons["dock"].disabled, "An occupied gate cannot receive an incoming aircraft.")
-	terminal.buttons["gate2"].pressed.emit()
-	check(terminal.buttons["dock"].text.contains("Gate C"), "The dock action identifies the selected gate.")
-	terminal.buttons["dock"].pressed.emit()
-	check(terminal.game.gates[2] == terminal.game.manifest[2], "The plane docks only at the explicitly selected gate.")
-
+	check(terminal.gate_count == 3 and terminal.game.gates.size() == 3, "The first airport can unlock a third gate.")
+	check(terminal.game.gates[2] == arriving, "An incoming flight automatically takes the newly opened gate.")
 	check(terminal.game.cash == 0 and terminal.gate_page == 1, "Gate purchase costs credits and reveals the new gate.")
 	shop_button.pressed.emit()
 	check(terminal.gate_count == 3, "The first airport caps the gate count at three.")
-	terminal.game.ended = true
 	terminal.game.flights_departed = terminal.game.goal
+	terminal.game.cash = 34
 	await process_frame
-	check(terminal.unlocked == 2 and terminal.record["1"] == terminal.game.goal, "Clearing an airport persists the score and unlocks the next route.")
-	start_button.pressed.emit()
-	check(terminal.level == 2 and terminal.gate_count == 2, "A new airport has independent gate capacity.")
-	terminal.paused = true
+	check(terminal.unlocked == 2 and terminal.record["1"] == terminal.game.goal and not terminal.paused, "Reaching the goal unlocks another airport without stopping this one.")
+	var base_speed: float = terminal.game.station_duration("bags")
+	terminal.buttons["upgrade_bags"].pressed.emit()
+	check(terminal.game.station_level("bags") == 1 and terminal.game.station_duration("bags") < base_speed, "An in-session upgrade affects the running station.")
 	var routes_button: Button = terminal.buttons["routes"]
 	routes_button.pressed.emit()
 	check(terminal.routes_list != null and terminal.routes_list.item_count == 10, "Routes screen exposes all ten airports.")
+	terminal.routes_list.select(1)
+	terminal.routes_dialog.confirmed.emit()
+	check(terminal.level == 2 and terminal.gate_count == 2, "A new airport has independent gate capacity.")
 	terminal.routes_list.select(0)
 	terminal.routes_dialog.confirmed.emit()
 	check(terminal.level == 1 and terminal.gate_count == 3, "Replaying the first airport restores its gate expansion.")
