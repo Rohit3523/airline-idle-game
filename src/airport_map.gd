@@ -23,9 +23,22 @@ const PALETTES := [
 const COLORS := [Color("#08699a"), Color("#be4938"), Color("#6c40a9"), Color("#805713"), Color("#006c4c"), Color("#a03479")]
 const ENTRY := Vector2(124, 335)
 const EXIT := Vector2(391, 334)
-const BAG := Vector2(93, 248)
-const SCAN := Vector2(294, 221)
-const LOUNGE := Vector2(219, 156)
+# Shared floor centerlines: paths and paint are built from the same landmarks.
+const CONCOURSE_Y := 305.0
+const CURB_DOOR := Vector2(124, 360)
+const RAIL_DOOR := Vector2(414, 281)
+const RAIL_WALK := Vector2(373, 281)
+const BAG_ENDCAP_X := 165.0
+const SECURITY_ENDCAP_X := 365.0
+const SCANNER_X := 296.0
+const SCANNER_EXIT := Vector2(SCANNER_X, 196)
+const LOUNGE_AISLE_X := 218.0
+const LOUNGE_DOOR := Vector2(LOUNGE_AISLE_X, 196)
+const GATE_HALL_Y := 124.0
+const ARRIVALS_HALL_Y := 104.0
+const PLANE_DOOR_Y := 48.0
+const GATE_DOOR_Y := 100.0
+const LANE_INK := Color("#bec8b5")
 
 var sim
 var page := 0
@@ -102,6 +115,28 @@ func passenger_moved(id: int, source: String, destination: String, gate: int) ->
 				_logical_queues.erase(key)
 			_enqueue_move(uid, source, destination, gate)
 
+## Called by the shift before a full flight can begin its departure animation.
+## An event is pending from its dispatch until the traveler reaches the bridge end.
+func has_pending_boarding(flight_id: int) -> bool:
+	for p: Dictionary in _people.values():
+		if int(p["id"]) != flight_id:
+			continue
+		var active: Dictionary = p["leg"]
+		if active.get("destination", "") == "boarding":
+			return true
+		for queued: Dictionary in p["moves"]:
+			if queued["destination"] == "boarding":
+				return true
+	return false
+
+## Model service may only select the first matching passenger when visually parked.
+func station_front_present(station: String, flight_id: int) -> bool:
+	var line: Array = _logical_queues.get(Vector2i(flight_id, _station_index(station)), [])
+	if line.is_empty():
+		return false
+	var p: Dictionary = _people.get(int(line.front()), {})
+	return p.get("station", "") == station and not station.is_empty()
+
 func _station_index(station: String) -> int:
 	return ["bags", "security", "lounge"].find(station)
 
@@ -140,7 +175,11 @@ func _station_spot(station: String, slot: int) -> Vector2:
 	return Vector2.ZERO
 
 func _seat_aisle_y(slot: int) -> float:
-	return 164.0 if slot < 8 else (182.0 if slot < 16 else 185.0)
+	return 165.5 if slot < 8 else (183.5 if slot < 16 else 191.5)
+
+func _queue_approach(station: String, end: Vector2) -> Array[Vector2]:
+	var entry_x := BAG_ENDCAP_X if station == "bags" else SECURITY_ENDCAP_X
+	return [Vector2(entry_x, CONCOURSE_Y), Vector2(entry_x, end.y), end]
 
 func _start_leg(uid: int, p: Dictionary) -> void:
 	var move: Dictionary = p["moves"].pop_front()
@@ -162,32 +201,42 @@ func _start_leg(uid: int, p: Dictionary) -> void:
 		slot = _reserve_spot(destination, uid)
 		end = _station_spot(destination, slot)
 	match [source, destination]:
-		["rail", "bags"]:
-			path = [Vector2(414, 281), Vector2(368, 281), Vector2(340, 302), Vector2(end.x, 302), end]
-		["rail", "security"]:
-			path = [Vector2(414, 281), Vector2(368, 281), Vector2(340, 302), Vector2(end.x, 302), end]
+		["rail", "bags"], ["rail", "security"]:
+			path = [RAIL_DOOR, RAIL_WALK, Vector2(RAIL_WALK.x, CONCOURSE_Y)]
+			path.append_array(_queue_approach(destination, end))
 		["entry", "bags"], ["entry", "security"]:
-			path = [Vector2(124, 360), ENTRY, Vector2(124, 302), Vector2(end.x, 302), end]
+			path = [CURB_DOOR, ENTRY, Vector2(ENTRY.x, CONCOURSE_Y)]
+			path.append_array(_queue_approach(destination, end))
 		["bags", "security"]:
-			path = [start, Vector2(162, start.y), Vector2(182, 249), end]
+			path = [start, Vector2(BAG_ENDCAP_X, start.y), Vector2(BAG_ENDCAP_X, CONCOURSE_Y)]
+			path.append_array(_queue_approach(destination, end))
 		["security", "lounge"]:
 			var aisle_y := _seat_aisle_y(slot)
-			path = [start, Vector2(368, start.y), Vector2(368, 183), Vector2(219, 183),
-				Vector2(219, aisle_y), Vector2(end.x, aisle_y), end]
+			path = [start, Vector2(SCANNER_X, start.y), SCANNER_EXIT, LOUNGE_DOOR,
+				Vector2(LOUNGE_AISLE_X, aisle_y), Vector2(end.x, aisle_y), end]
 		["lounge", "boarding"]:
 			var aisle_y := _seat_aisle_y(previous_spot)
-			path = [start, Vector2(start.x, aisle_y), Vector2(219, aisle_y), Vector2(219, 127),
-				Vector2(x, 127), Vector2(x, 78), Vector2(x, 47)]
+			path = [start, Vector2(start.x, aisle_y), Vector2(LOUNGE_AISLE_X, aisle_y),
+				Vector2(LOUNGE_AISLE_X, GATE_HALL_Y), Vector2(x, GATE_HALL_Y), Vector2(x, GATE_DOOR_Y),
+				Vector2(x, PLANE_DOOR_Y)]
 		["arrival", "exit"]:
-			path = [Vector2(x, 47), Vector2(x, 104), Vector2(391, 104), Vector2(391, 289), EXIT]
+			path = [Vector2(x, PLANE_DOOR_Y), Vector2(x, ARRIVALS_HALL_Y),
+				Vector2(EXIT.x, ARRIVALS_HALL_Y), EXIT]
 	if path.size() < 2:
 		return
 	var length := 0.0
 	for i in range(path.size() - 1):
 		length += path[i].distance_to(path[i + 1])
+	var shared_progress := 0.0
+	if destination == "boarding":
+		for i in range(3):
+			shared_progress += path[i].distance_to(path[i + 1])
+	elif source == "arrival":
+		shared_progress = path[0].distance_to(path[1])
 	p["leg"] = {"points": path, "length": length, "age": 0.0,
 		"duration": clampf(length / 185.0, 0.25, 2.0), "gate": gate,
-		"arriving": source == "arrival", "destination": destination, "spot": slot}
+		"arriving": source == "arrival", "destination": destination, "spot": slot,
+		"shared_progress": shared_progress}
 
 func _advance_people(delta: float) -> void:
 	for source in _entry_delay.keys():
@@ -273,7 +322,7 @@ func mark(at: Vector2, id: int, r := 4.5) -> void:
 
 func _plane(pos: Vector2, body: Color) -> void:
 	var outline := PackedVector2Array([Vector2(0,-26), Vector2(5,-19), Vector2(5,-8), Vector2(24,8), Vector2(22,13), Vector2(5,6), Vector2(4,20), Vector2(11,25), Vector2(0,22), Vector2(-11,25), Vector2(-4,20), Vector2(-5,6), Vector2(-22,13), Vector2(-24,8), Vector2(-5,-8), Vector2(-5,-19)])
-	draw_set_transform(pos, 0.0, Vector2(1.0, _sprite_ratio()))
+	draw_set_transform(pos, 0.0, Vector2(1.20, 1.13 * _sprite_ratio()))
 	draw_colored_polygon(outline, body)
 	draw_line(Vector2(0,-16), Vector2(0,16), Color("#f6f3df"), 2, true)
 	draw_set_transform(Vector2.ZERO)
@@ -283,7 +332,8 @@ func _gate(world_slot: int) -> void:
 	var active: bool = world_slot < sim.gates.size()
 	var flight = sim.gates[world_slot] if active else null
 	draw_line(Vector2(x - 30, 48), Vector2(x + 30, 48), STONE, 2, true)
-	draw_line(Vector2(x, 73), Vector2(x, 100), ROUTE, 8, true)
+	draw_line(Vector2(x, PLANE_DOOR_Y), Vector2(x, GATE_DOOR_Y), Color("#889fa2"), 11, true)
+	draw_line(Vector2(x, PLANE_DOOR_Y), Vector2(x, GATE_DOOR_Y), Color("#c6d9d3"), 7, true)
 	tile(Rect2(x - 26, 77, 52, 20), Color("#d0e8da") if active else Color("#d9d4c7"), 5)
 	caption(Vector2(x - 19, 91), "GATE " + String.chr(65 + world_slot), 11)
 	if active:
@@ -298,9 +348,9 @@ func _gate(world_slot: int) -> void:
 	elif flight.phase == "departing":
 		slide = (2.0 - float(flight.remaining)) * -22.0
 	_plane(Vector2(x, 48 if reduced_motion else 48 + slide), colour(flight.id))
-	mark(Vector2(x + 29, 39), flight.id)
-	caption(Vector2(x + 39, 43), sim.flight_label(flight.id), 14)
-	caption(Vector2(x + 33, 59), "%d/%d" % [flight.boarded, flight.seats], 11)
+	mark(Vector2(x + 33, 39), flight.id)
+	caption(Vector2(x + 42, 43), sim.flight_label(flight.id), 14)
+	caption(Vector2(x + 37, 59), "%d/%d" % [flight.boarded, flight.seats], 11)
 
 func _draw() -> void:
 	if sim == null:
@@ -308,19 +358,18 @@ func _draw() -> void:
 	var palette: Array = PALETTES[clampi(int(sim.shift) - 1, 0, PALETTES.size() - 1)]
 	tile(Rect2(0, 0, 436, 380), Color(palette[0]), 15)
 	_draw_region(int(sim.shift))
-	tile(Rect2(9, 84, 418, 249), Color(palette[1]), 13)
-	tile(Rect2(14, 94, 408, 19), Color("#d6e6df"), 6)
-	route([Vector2(22,103), Vector2(391,103), Vector2(391,289), EXIT], Color("#80b3bc"), 3)
+	tile(Rect2(7, 82, 422, 253), Color("#b9c6bc"), 13)
+	tile(Rect2(9, 84, 418, 249), Color(palette[1]).lerp(Color("#fbf9ef"), 0.65), 12)
+	tile(Rect2(14, 94, 408, 19), Color("#e7f0ec"), 6)
+	route([Vector2(22, ARRIVALS_HALL_Y), Vector2(EXIT.x, ARRIVALS_HALL_Y), EXIT], Color("#80b3bc"), 4)
 	caption(Vector2(20, 108), "ARRIVALS →", 10)
-	tile(Rect2(119, 124, 197, 67), Color(palette[2]))
+	tile(Rect2(119, 124, 197, 67), Color(palette[2]).lerp(Color("#f9f7eb"), 0.55))
 	caption(Vector2(132, 142), "GATE LOUNGE", 12)
-	tile(Rect2(27, 222, 132, 72), Color(palette[2]))
+	tile(Rect2(27, 222, 132, 72), Color(palette[2]).lerp(Color("#f9f7eb"), 0.55))
 	caption(Vector2(38, 239), "BAG DROP", 12)
-	tile(Rect2(241, 196, 122, 78), Color("#eadeb4"))
+	tile(Rect2(241, 196, 122, 78), Color("#efe9d5"))
 	caption(Vector2(250, 213), "SECURITY", 12)
-	route([ENTRY,Vector2(124,302),Vector2(93,302),BAG,Vector2(93,196),Vector2(294,196),SCAN], ROUTE, 3)
-	route([Vector2(124,302),Vector2(294,302),SCAN,Vector2(294,184),Vector2(219,184),LOUNGE], ROUTE, 3)
-	route([Vector2(gate_x(0), 109),Vector2(gate_x(0),127),Vector2(gate_x(1),127),Vector2(gate_x(1),109)], ROUTE, 3)
+	_draw_walking_lanes()
 	_draw_facilities()
 	_draw_seats()
 	var staff := Vector2(139,241) if str(sim.worker) == "bags" else Vector2(345,216)
@@ -350,8 +399,7 @@ func _draw() -> void:
 	for p: Dictionary in _people.values():
 		var leg: Dictionary = p["leg"]
 		if not leg.is_empty():
-			var gate: int = leg["gate"]
-			if gate < 0 or (gate >> 1) == page:
+			if _visible_on_page(leg):
 				_draw_walker(leg, int(p["id"]))
 		elif not str(p["station"]).is_empty():
 			var station: String = p["station"]
@@ -360,12 +408,60 @@ func _draw() -> void:
 				mark(p["position"], int(p["id"]), 4.1)
 			else:
 				overflow[station] += 1
+	_draw_station_service("bags", sim.bags)
+	_draw_station_service("security", sim.security)
 	if overflow["bags"] > 0:
 		caption(Vector2(117, 292), "+%d" % overflow["bags"], 10)
 	if overflow["security"] > 0:
 		caption(Vector2(328, 270), "+%d" % overflow["security"], 10)
 	if overflow["lounge"] > 0:
 		caption(Vector2(274, 141), "+%d" % overflow["lounge"], 10)
+
+func _draw_station_service(station: String, queue: Array[int]) -> void:
+	if queue.is_empty():
+		return
+	var progress: float = sim.station_progress(station)
+	if progress <= 0.0:
+		return
+	var line: Array = _logical_queues.get(Vector2i(queue[0], _station_index(station)), [])
+	if line.is_empty():
+		return
+	var person: Dictionary = _people.get(int(line.front()), {})
+	if person.get("station", "") != station or int(person.get("spot", -1)) >= 14:
+		return
+	draw_set_transform(person["position"], 0.0, Vector2(1.0, _sprite_ratio()))
+	draw_arc(Vector2.ZERO, 6.6, -PI / 2.0, -PI / 2.0 + TAU, 24, Color("#ecede4"), 2, true)
+	draw_arc(Vector2.ZERO, 6.6, -PI / 2.0, -PI / 2.0 + TAU * progress, 24, Color("#31775f"), 2, true)
+	draw_set_transform(Vector2.ZERO)
+
+func _draw_walking_lanes() -> void:
+	route([CURB_DOOR, Vector2(ENTRY.x, CONCOURSE_Y)], LANE_INK, 5)
+	route([Vector2(43, CONCOURSE_Y), Vector2(RAIL_WALK.x, CONCOURSE_Y)], LANE_INK, 5)
+	for row_y in [271.0, 283.0]:
+		route([Vector2(43, row_y), Vector2(BAG_ENDCAP_X, row_y)], LANE_INK, 3)
+	for row_y in [247.0, 260.0]:
+		route([Vector2(252, row_y), Vector2(SECURITY_ENDCAP_X, row_y)], LANE_INK, 3)
+	route([Vector2(SECURITY_ENDCAP_X, 247), Vector2(SECURITY_ENDCAP_X, CONCOURSE_Y)], LANE_INK, 4)
+	route([Vector2(BAG_ENDCAP_X, 271), Vector2(BAG_ENDCAP_X, CONCOURSE_Y)], LANE_INK, 5)
+	if sim.rail_interval > 0:
+		route([RAIL_DOOR, RAIL_WALK, Vector2(RAIL_WALK.x, CONCOURSE_Y)], LANE_INK, 5)
+	route([Vector2(SCANNER_X, 260), SCANNER_EXIT, LOUNGE_DOOR,
+		Vector2(LOUNGE_AISLE_X, GATE_HALL_Y)], LANE_INK, 5)
+	for row in range(3):
+		var aisle_y := _seat_aisle_y(row * 8)
+		route([Vector2(143, aisle_y), Vector2(280, aisle_y)], LANE_INK, 3)
+	for gate in [gate_x(0), gate_x(1)]:
+		route([Vector2(gate, GATE_DOOR_Y), Vector2(gate, GATE_HALL_Y),
+			Vector2(LOUNGE_AISLE_X, GATE_HALL_Y)], LANE_INK, 5)
+
+func _visible_on_page(leg: Dictionary) -> bool:
+	var gate: int = leg["gate"]
+	if gate < 0 or (gate >> 1) == page:
+		return true
+	var distance := float(leg["length"]) * float(leg["age"]) / float(leg["duration"])
+	if leg["arriving"]:
+		return distance >= float(leg["shared_progress"])
+	return distance < float(leg["shared_progress"])
 
 func _draw_vehicle(trip: Dictionary) -> void:
 	var t := float(trip["age"])
@@ -437,8 +533,9 @@ func _draw_facilities() -> void:
 	for i in range(7):
 		var x := 265 + i * 6
 		draw_line(Vector2(x, 222), Vector2(x, 237), Color("#a8b8ab"), 1)
-	tile(Rect2(286, 218, 18, 23), Color("#526f81"), 4)
-	tile(Rect2(290, 222, 10, 15), Color("#ccdfd6"), 2)
+	tile(Rect2(SCANNER_X - 8, 215, 16, 25), Color("#a9c4be"), 3)
+	tile(Rect2(SCANNER_X - 9, 217, 4, 20), Color("#526f81"), 2)
+	tile(Rect2(SCANNER_X + 5, 217, 4, 20), Color("#526f81"), 2)
 	for i in range(2):
 		tile(Rect2(320 + i * 13, 224, 11, 9), Color("#af9171"), 2)
 		draw_rect(Rect2(322 + i * 13, 226, 7, 5), STONE)
@@ -453,7 +550,7 @@ func _draw_seats() -> void:
 	for row_index in range(2):
 		for bank in range(2):
 			var first := _seat_rect(row_index * 8 + bank * 4)
-			tile(Rect2(first.position - Vector2(2, 2), Vector2(69, 17 * _sprite_ratio())), Color("#c4c6a9"), 3)
+			tile(Rect2(first.position - Vector2(2, 2), Vector2(69, (13 * _sprite_ratio()) + 3)), Color("#c4c6a9"), 3)
 	for i in range(16):
 		var chair := _seat_rect(i)
 		tile(chair, Color("#8eb6a7"), 3)
