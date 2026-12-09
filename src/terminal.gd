@@ -4,13 +4,13 @@ const AudioFeedback = preload("res://src/audio_feedback.gd")
 const FloorMap = preload("res://src/airport_map.gd")
 const Campaign = preload("res://src/airports.gd")
 const Model = preload("res://src/shift.gd")
-const INK := Color("#eff5f1")
-const MUTED := Color("#9cb3bb")
+const INK := Color("#183c47")
+const MUTED := Color("#4e6770")
 const PANEL := Color("#132e3c")
 const DEEP := Color("#102733")
-const LINE := Color("#29505a")
-const GOLD := Color("#ffd384")
-const MINT := Color("#92e2be")
+const LINE := Color("#c3d8d3")
+const GOLD := Color("#795015")
+const MINT := Color("#267360")
 const FLIGHT_COLORS := [Color("#68b7ff"), Color("#ff998a"), Color("#b1a4f7"), Color("#e2ca78")]
 
 var game := Model.new()
@@ -40,6 +40,47 @@ var settled := false
 var show_help := true
 var buttons: Dictionary = {}
 var font: Font = ThemeDB.fallback_font
+var layout := {"left": 0.0, "top": 0.0, "extra": 0.0, "bottom": 0.0}
+
+static func layout_for(viewport_size: Vector2, safe_top := 0.0, safe_bottom := 0.0) -> Dictionary:
+	var bottom := clampf(safe_bottom, 0.0, 70.0)
+	var top := clampf(safe_top, 0.0, 70.0)
+	return {"left": maxf(0.0, (viewport_size.x - 480.0) / 2.0), "top": top,
+		"extra": viewport_size.y - 800.0 - top - bottom, "bottom": bottom}
+
+func _safe_insets() -> Vector2:
+	if not OS.has_feature("mobile"):
+		return Vector2.ZERO
+	var screen := DisplayServer.screen_get_size()
+	var safe := DisplayServer.get_display_safe_area()
+	if screen.y <= 0 or safe.size.y <= 0:
+		return Vector2.ZERO
+	var ratio := size.y / screen.y
+	return Vector2(maxi(safe.position.y, 0) * ratio, maxi(screen.y - safe.end.y, 0) * ratio)
+
+func _layout_ui() -> void:
+	if buttons.is_empty():
+		return
+	var insets := _safe_insets()
+	layout = layout_for(size, insets.x, insets.y)
+	var left := float(layout["left"])
+	var top := float(layout["top"])
+	var extra := float(layout["extra"])
+	floor_map.position = Vector2(left + 12, top + 128)
+	floor_map.scale = Vector2(456.0 / 436.0, maxf(258.0, 395.0 + extra) / 380.0)
+	for key: String in buttons:
+		var b: Button = buttons[key]
+		var origin: Vector2 = b.get_meta("origin")
+		var bottom_aligned := origin.y >= 550.0
+		b.position = origin + Vector2(left, top + (extra if bottom_aligned else 0.0))
+
+func _button_skin(color: Color, border: Color) -> StyleBoxFlat:
+	var skin := StyleBoxFlat.new()
+	skin.bg_color = color
+	skin.border_color = border
+	skin.set_border_width_all(1)
+	skin.set_corner_radius_all(11)
+	return skin
 
 func _ready() -> void:
 	_load_progress()
@@ -66,10 +107,23 @@ func _ready() -> void:
 	add_button("shop", Rect2(26, 708, 207, 46), "Expand gates", _buy_from_shop)
 	add_button("next", Rect2(247, 708, 207, 46), "Start shift", _advance)
 	_refresh_ui()
+	resized.connect(_layout_ui)
+	_layout_ui()
 
 func add_button(key: String, area: Rect2, caption: String, callback: Callable) -> void:
 	var b := Button.new()
 	b.position = area.position
+	b.set_meta("origin", area.position)
+	var fill := Color("#165c62") if key in ["next", "shop"] else Color("#f7fbf7")
+	var label_color := Color("#ffffff") if key in ["next", "shop"] else INK
+	b.add_theme_color_override("font_color", label_color)
+	b.add_theme_color_override("font_hover_color", label_color)
+	b.add_theme_color_override("font_pressed_color", label_color)
+	b.add_theme_color_override("font_disabled_color", Color("#657a81"))
+	b.add_theme_stylebox_override("normal", _button_skin(fill, Color("#aaccc6")))
+	b.add_theme_stylebox_override("hover", _button_skin(fill.lightened(0.09), Color("#79a99f")))
+	b.add_theme_stylebox_override("pressed", _button_skin(fill.darkened(0.08), Color("#79a99f")))
+	b.add_theme_stylebox_override("disabled", _button_skin(Color("#dfeae7"), Color("#c4d8d3")))
 	b.size = area.size
 	b.text = caption
 	b.focus_mode = Control.FOCUS_ALL
@@ -294,17 +348,24 @@ func label_at(x: float, y: float, value: String, px: int, ink: Color = INK) -> v
 	draw_string(font, Vector2(x, y), value, HORIZONTAL_ALIGNMENT_LEFT, -1, px, ink)
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color("#0d202b"))
-	var accent := Color.from_string(str(game.profile["accent"]), MINT)
-	label_at(23, 49, "AIRPORT  %02d / 10" % level, 17, accent)
-	label_at(22, 86, str(game.profile["name"]), 34)
-	label_at(23, 111, "%s  •  %d sec  •  %d / %d to clear" % [game.profile["region"], ceili(maxf(game.time_limit - game.elapsed, 0.0)), game.flights_departed, game.goal], 17, MUTED)
-	tile(Rect2(23, 124, 434, 8), LINE, 4)
+	draw_rect(Rect2(Vector2.ZERO, size), Color("#e8f1ed"))
+	var left := float(layout["left"])
+	var top := float(layout["top"])
+	var extra := float(layout["extra"])
+	tile(Rect2(left + 12, top + 22, 456, 99), Color("#f7faf4"), 13)
+	var accent := INK.lerp(Color.from_string(str(game.profile["accent"]), MINT), 0.25)
+	label_at(left + 23, top + 49, "AIRPORT  %02d / 10" % level, 17, accent)
+	label_at(left + 22, top + 86, str(game.profile["name"]), 34)
+	label_at(left + 23, top + 111, "%s  •  %d sec  •  %d / %d to clear" % [game.profile["region"], ceili(maxf(game.time_limit - game.elapsed, 0.0)), game.flights_departed, game.goal], 16, MUTED)
+	tile(Rect2(left + 23, top + 121, 434, 4), LINE, 2)
 	if game.elapsed > 0.0:
-		tile(Rect2(23, 124, 434 * clampf(1.0 - game.elapsed / game.time_limit, 0, 1), 8), GOLD, 4)
-	var inbound_line: String = "Inbound FL " + Model.flight_label(game.inbound[0].id) + " • Tap a free gate" if not game.inbound.is_empty() else "No flight waiting to dock"
-	label_at(26, 547, inbound_line, 16, GOLD)
-	label_at(26, 618, "CREW  /  Tap a station to assign your floater", 13, MUTED)
+		tile(Rect2(left + 23, top + 121, 434 * clampf(1.0 - game.elapsed / game.time_limit, 0, 1), 4), MINT, 2)
+	var foot := top + extra
+	var inbound_line := "No flight waiting to dock"
+	if not game.inbound.is_empty():
+		inbound_line = "Inbound FL " + Model.flight_label(game.inbound[0].id) + " • Tap a free gate"
+	label_at(left + 26, foot + 547, inbound_line, 16, GOLD)
+	label_at(left + 26, foot + 618, "CREW  /  Tap a station to assign your floater", 13, MUTED)
 	var message := "Watch the queues and keep the gates moving."
 	if game.bags.size() > game.security.size() + 2:
 		message = "Bag drop is backing up."
@@ -319,9 +380,8 @@ func _draw() -> void:
 			message = ("Airport cleared" if game.flights_departed >= game.goal else "Target missed") + ("  •  +%d credits" % payout)
 	elif paused:
 		message = "Shift paused. Tap Resume when ready."
-	label_at(26, 694, message, 16, GOLD)
-	label_at(26, 777, "BANK %03d   •   BEST HERE %d / %d" % [bank + game.cash, int(record.get(str(level), 0)), game.manifest.size()], 15, MUTED)
-
+	label_at(left + 26, foot + 694, message, 16, GOLD)
+	label_at(left + 26, foot + 777, "BANK %03d   •   BEST HERE %d / %d" % [bank + game.cash, int(record.get(str(level), 0)), game.manifest.size()], 15, MUTED)
 
 func _show_settings() -> void:
 	if not game.ended:
